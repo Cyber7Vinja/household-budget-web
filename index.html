@@ -314,6 +314,28 @@
 @media(max-width:850px){.spb-grid{grid-template-columns:1fr}.spb-visual svg{width:min(100%,255px)}}
 @media(max-width:520px){.spb-panel{padding:13px}.spb-head h3{font-size:18px}.spb-legend-item{grid-template-columns:12px minmax(0,1fr) auto 42px;gap:6px;font-size:11px}.spb-legend-item strong{font-size:11px}.spb-share{font-size:11px}.category-inline{flex-wrap:wrap}.category-inline select{min-width:130px;max-width:175px}}
 
+
+/* Approval-first bank import review. Clear pending/duplicate status and mobile-friendly actions. */
+.bank-review{display:grid;gap:12px;padding:15px;border:1px solid #465b78;border-radius:13px;background:#121f31;margin:12px 0}
+.bank-review h3,.bank-review h4{margin:3px 0}
+.bank-connection,.bank-upload{border:1px solid #536785;background:#1c2d43;padding:13px;border-radius:10px;line-height:1.5}
+.bank-connection strong{color:#ffdea6}
+.bank-connection p{font-size:13px;margin:8px 0}
+.bank-connection a{color:#9fd7ff;text-decoration:underline}
+.bank-upload{display:grid;gap:10px}
+.bank-upload label,.bank-pending label{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:12px}
+.bank-upload select,.bank-pending select{width:auto;max-width:100%;min-width:180px;color:#f8f9ff;border:1px solid #596e8a;border-radius:8px;padding:8px;background:#233a53}
+.bank-upload button{justify-self:start}
+.bank-empty{border:1px dashed #5c6e86;border-radius:9px;padding:15px;color:#c3d2e8}
+.bank-pending{border:1px solid #5c7190;border-radius:11px;padding:14px;display:grid;gap:11px;background:#1b2b40}
+.bank-pending-title{display:flex;align-items:start;justify-content:space-between;gap:12px}
+.bank-pending-title strong{overflow-wrap:anywhere}
+.bank-pending-title small{display:block;color:#b3c4da;margin-top:5px}
+.bank-duplicate{border:1px solid #b99548;background:#413520;color:#ffe5ad;border-radius:8px;padding:9px 11px;font-size:12px;line-height:1.5;margin:0}
+.bank-actions{display:flex;flex-wrap:wrap;gap:9px}
+.bank-actions button{white-space:normal}
+@media(max-width:550px){.bank-review{padding:11px}.bank-actions button{width:100%}.bank-pending-title{align-items:start}}
+
 </style></head><body>
 <div id="authScreen" class="auth-wrap"><div class="auth-card"><h1>Household Budget</h1><h2>Private access</h2><p id="authNote" class="auth-note">Sign in to see your private budget. The website does not publish card balances or transactions.</p>
 <div id="loginFields"><form id="authForm" novalidate><label class="field">Email<input id="loginEmail" type="email" autocomplete="email" required></label><label class="field">Password<input id="loginPassword" type="password" autocomplete="current-password" minlength="12" required></label><button id="signin" class="primary" type="button">Sign in</button><button id="signup" type="button">Create household login</button></form></div>
@@ -1197,10 +1219,10 @@ const num=n=>Math.round((Number(n)||0)*100)/100;
 function parsePayAmount(raw){const value=String(raw??'').trim();if(!/^\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value))return NaN;return Number(value.replace(/[$,\s]/g,''))}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pretty=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))return 'No date';const [y,m,day]=d.split('-').map(Number);return new Date(y,m-1,day).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
-const seed=()=>({opening:0,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[]});
-const normalize=o=>{const s=seed();if(!o||typeof o!=='object'||Array.isArray(o))return s;for(const k of ['people','paychecks','bills','debts','extras','transactions'])if(Array.isArray(o[k]))s[k]=o[k].filter(item=>k==='people'?typeof item==='string'&&item.trim().length>0:!!item&&typeof item==='object'&&!Array.isArray(item));if(!s.people.length)s.people=['Member 1','Member 2'];if(Number.isFinite(Number(o.opening)))s.opening=num(o.opening);if(o.groceryWeekly!==undefined&&o.groceryWeekly!==null&&Number.isFinite(Number(o.groceryWeekly)))s.groceryWeekly=num(Math.max(0,Math.min(5000,Number(o.groceryWeekly))));return s};
+const seed=()=>({opening:0,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[],bankInbox:[],bankReviewed:[]});
+const normalize=o=>{const s=seed();if(!o||typeof o!=='object'||Array.isArray(o))return s;for(const k of ['people','paychecks','bills','debts','extras','transactions','bankInbox','bankReviewed'])if(Array.isArray(o[k]))s[k]=o[k].filter(item=>k==='people'?typeof item==='string'&&item.trim().length>0:!!item&&typeof item==='object'&&!Array.isArray(item));if(!s.people.length)s.people=['Member 1','Member 2'];if(Number.isFinite(Number(o.opening)))s.opening=num(o.opening);if(o.groceryWeekly!==undefined&&o.groceryWeekly!==null&&Number.isFinite(Number(o.groceryWeekly)))s.groceryWeekly=num(Math.max(0,Math.min(5000,Number(o.groceryWeekly))));return s};
 let storageWorking=true,state=seed(),revision=0,householdId=null,householdRole=null,saveBlocked=false,savePending=0,saveQueue=Promise.resolve();
-let tab='Dashboard',editing=null,pendingAction=null,paycheckNotice=null;const tabs=['Dashboard','Forecast','Paychecks','Bills','Debt & Credit','Debt Payoff','Transactions','Settings'];
+let tab='Dashboard',editing=null,pendingAction=null,paycheckNotice=null,bankConfirmId=null;const tabs=['Dashboard','Forecast','Paychecks','Bills','Debt & Credit','Debt Payoff','Transactions','Bank Review','Settings'];
 const $=s=>document.querySelector(s);
 function save(){
  if(!window.budgetDB||!householdId||saveBlocked){message('Budget cannot be saved. Export a backup and use Reload latest after resolving the connection.',true);return false}
@@ -1369,6 +1391,115 @@ function bindSpendingBreakdown(){
  }
 }
 
+
+/* Bank approval inbox — entirely separate from the spending ledger until approved.
+   No Plaid credentials, account identifiers or raw bank files are persisted. */
+const bankKey=(t,ordinal)=>'csv:'+t.date+'|'+t.name.toLowerCase().replace(/\s+/g,' ')+'|'+Math.round(t.amount*100)+'|'+ordinal;
+function bankCsvCells(str){
+ const rows=[];let row=[],v='',quoted=false;
+ for(let i=0;i<str.length;i++){
+  const c=str[i];
+  if(quoted){if(c==='"'&&str[i+1]==='"'){v+='"';i++}else if(c==='"')quoted=false;else v+=c}
+  else if(c==='"')quoted=true;
+  else if(c===','){row.push(v.trim());v=''}
+  else if(c==='\r'||c==='\n'){if(c==='\r'&&str[i+1]==='\n')i++;row.push(v.trim());v='';if(row.some(x=>x))rows.push(row);row=[]}
+  else v+=c;
+ }
+ if(quoted)throw Error('A quoted CSV field was not closed.');
+ row.push(v.trim());if(row.some(x=>x))rows.push(row);
+ return rows;
+}
+function bankDate(raw){
+ const t=String(raw||'').trim();if(validDate(t))return t;
+ const m=t.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2}|\d{4})$/);if(!m)return '';
+ let y=+m[3];if(y<100)y+=y>=70?1900:2000;
+ const d=y+'-'+String(+m[1]).padStart(2,'0')+'-'+String(+m[2]).padStart(2,'0');
+ return validDate(d)?d:'';
+}
+function bankNumber(raw){
+ const s=String(raw??'').trim();if(!s)return null;
+ const negative=s.startsWith('(')&&s.endsWith(')');
+ const cleaned=s.replace(/[$,\s()]/g,'');if(!/^[+-]?\d+(\.\d{1,2})?$/.test(cleaned))return null;
+ const n=+cleaned;return Number.isFinite(n)?negative?-Math.abs(n):n:null;
+}
+function bankParseCsv(csv,spendingSign){
+ if(csv.length>2000000)throw Error('File exceeds 2 MB. Export a shorter date range.');
+ const rows=bankCsvCells(csv);if(rows.length<2||rows.length>501)throw Error('CSV must include headers and 1–500 transactions.');
+ const headers=rows[0].map(v=>v.toLowerCase().replace(/[^a-z0-9]/g,''));
+ const col=names=>headers.findIndex(h=>names.includes(h));
+ const date=col(['date','transactiondate','posteddate','postingdate','postdate']);
+ const desc=col(['description','transactiondescription','details','name','merchant','merchantname','payee','memo']);
+ const amount=col(['amount','transactionamount','total']);
+ const debit=col(['debit','debits','withdrawal','withdrawals','moneyout','amountdebited']);
+ if(date<0||desc<0||(debit<0&&amount<0))throw Error('CSV needs Date, Description and Amount columns (or separate Debit and Credit columns).');
+ const items=[];let skipped=0,invalid=0;
+ for(const row of rows.slice(1)){
+  const d=bankDate(row[date]),name=String(row[desc]||'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,100);
+  if(!d||!name){invalid++;continue}
+  const n=bankNumber(row[debit>=0?debit:amount]);
+  if(n===null){skipped++;continue}
+  if(debit<0?(spendingSign==='positive'?n<=0:n>=0):n===0){skipped++;continue}
+  const cents=Math.round(Math.abs(n)*100);
+  if(cents<1||cents>100000000){invalid++;continue}
+  items.push({date:d,name,amount:cents/100,category:'Uncategorized'});
+ }
+ return {items,skipped,invalid};
+}
+function bankPossibleDuplicates(q){
+ const cents=Math.round(q.amount*100),time=Date.parse(q.date+'T00:00:00Z');
+ const near=d=>validDate(d)&&Math.abs(Date.parse(d+'T00:00:00Z')-time)<=5*86400000;
+ const out=[];
+ for(const t of state.transactions)if(near(t.date)&&Math.round(num(t.amount)*100)===cents)out.push('Recorded: '+t.name);
+ for(const b of state.bills)if(!b.parent&&!b.budgetOnly&&near(b.date)&&Math.round(num(b.amount)*100)===cents)out.push('Scheduled bill: '+b.name);
+ for(const d of state.debts)if(near(d.due)&&Math.round(num(d.minimum)*100)===cents)out.push('Debt minimum: '+d.name);
+ return [...new Set(out)].slice(0,3);
+}
+function bankReviewHtml(){
+ const q=state.bankInbox||[],hist=state.bankReviewed||[];
+ let s='<section class="bank-review"><h3>Approval-first bank imports</h3><p class="hint">No incoming bank transaction affects the Dashboard, Transactions, or spending pie chart until you explicitly approve it.</p>';
+ s+='<div class="bank-connection"><strong>Fifth Third connection: not connected yet</strong><p>We still need a secure Plaid developer setup before live transactions can sync. No bank credentials or account numbers belong in this website or this chat.</p><a href="https://dashboard.plaid.com/signup" rel="noopener noreferrer" target="_blank">Create a Plaid developer account</a></div>';
+ s+='<div class="bank-upload"><h4>Test the review queue with a CSV export</h4><p class="hint">Choose a CSV export with Date, Description and Amount (or Debit/Credit). Only spending is imported into the waiting queue; deposits are skipped. The raw file is never stored.</p><label>In an Amount column, spending amounts are <select id="bankDebitSign"><option value="negative">Negative numbers</option><option value="positive">Positive numbers</option></select></label><input type="file" id="bankCsvInput" accept=".csv,text/csv" hidden><button type="button" id="bankChooseCsv" class="compact">Choose CSV to review</button><p class="hint">If positive values include both deposits and spending, use an export with separate Debit and Credit columns instead.</p></div>';
+ s+='<h4>'+q.length+' pending approval'+(q.length===1?'':'s')+'</h4>';
+ if(!q.length)s+='<p class="bank-empty">Nothing to review. Your budget has not been changed.</p>';
+ for(const t of [...q].sort((a,b)=>b.date.localeCompare(a.date))){
+  const matches=bankPossibleDuplicates(t);
+  s+='<article class="bank-pending"><div class="bank-pending-title"><div><strong>'+esc(t.name)+'</strong><small>'+esc(pretty(t.date))+'</small></div><strong>'+money(t.amount)+'</strong></div>';
+  if(matches.length)s+='<p class="bank-duplicate"><strong>⚠ Possible duplicate:</strong> '+matches.map(esc).join(' · ')+'. Choose Already counted if this payment is already in your budget.</p>';
+  s+='<label>Category <select data-bank-category="'+esc(t.id)+'">'+expenseCategories.map(c=>'<option value="'+esc(c)+'"'+(safeCategory(t.category)===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label>';
+  s+='<div class="bank-actions"><button type="button" class="primary" data-bank-approve="'+esc(t.id)+'">'+(bankConfirmId===t.id?'Confirm extra expense':'Approve new expense')+'</button><button type="button" class="compact" data-bank-skip="'+esc(t.id)+'">Already counted / Skip</button></div>';
+  if(bankConfirmId===t.id)s+='<p class="bank-duplicate">Confirmation required: this may double-count an existing payment.</p>';
+  s+='</article>';
+ }
+ s+='<p class="hint">'+hist.length+' prior import decisions retained to avoid reimporting the same CSV rows. Bank synchronization is not active yet.</p></section>';
+ return s;
+}
+async function bankCsvImport(file,spendingSign){
+ if(file.size>2000000)throw Error('Choose a CSV file under 2 MB.');
+ const parsed=bankParseCsv(await file.text(),spendingSign);
+ const known=new Set([...(state.bankInbox||[]).map(t=>t.key),...(state.bankReviewed||[]).map(t=>t.key),...state.transactions.filter(t=>t.bankKey).map(t=>t.bankKey)]);
+ const counts=new Map();let added=0,dupes=0;
+ for(const item of parsed.items){
+  const base=item.date+'|'+item.name.toLowerCase().replace(/\s+/g,' ')+'|'+Math.round(item.amount*100);
+  const n=(counts.get(base)||0)+1;counts.set(base,n);
+  const key=bankKey(item,n);
+  if(known.has(key)){dupes++;continue}
+  if(state.bankInbox.length>=1000)throw Error('Pending queue is full. Review existing entries first.');
+  state.bankInbox.push({...item,id:makeId(),key});known.add(key);added++;
+ }
+ const saved=added?save():true;render();
+ message('CSV review: '+added+' expenses staged, '+dupes+' previously imported, '+parsed.skipped+' deposits/non-spending rows skipped, '+parsed.invalid+' invalid rows. No expense has been approved or deducted.'+(saved?'':' Pending queue not saved.'),!saved);
+}
+function bankDecide(id,approve){
+ const t=state.bankInbox.find(x=>x.id===id);if(!t)return;
+ const match=bankPossibleDuplicates(t).length>0;
+ if(approve&&match&&bankConfirmId!==id){bankConfirmId=id;render();message('Possible duplicate. Choose Confirm extra expense only if this is a different payment.');return}
+ bankConfirmId=null;
+ if(approve)state.transactions.unshift({id:makeId(),bankKey:t.key,importedFrom:'Bank CSV review',name:t.name,amount:num(t.amount),date:t.date,kind:'expense',category:safeCategory(t.category)});
+ state.bankReviewed.push({key:t.key,decision:approve?'approved':'skipped'});
+ state.bankInbox=state.bankInbox.filter(q=>q.id!==id);
+ const saved=save();render();message(approve?'Approved: added to Transactions.':'Marked already counted/skipped; no expense was added.',!saved);
+}
+
 function paycheckForm(){return `<form class="form-grid" data-kind="paycheck" novalidate>
 ${select('Household member','member',state.people.map(p=>[p,p]))}
 <label class="field">Net paycheck amount ($)<input name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 1,800.00" required></label>
@@ -1462,6 +1593,7 @@ if(tab==='Bills'){html+='<p class="muted">Choose Every 3 months for quarterly bi
 if(tab==='Debt & Credit'){html+='<p class="muted">Track credit cards and loans here. Set a next due date to include each minimum payment in the funding forecast. Missing APRs are not estimated. <strong>Sorted by due date, earliest first; undated accounts last.</strong></p>';html+=editingPanel();html+=frm('debt',field('Account nickname','name')+select('Type','type',['Credit Card','Auto Loan','Personal Loan','Mortgage','Student Loan','Other'].map(v=>[v,v]))+field('Current balance','balance','number','min="0" step="0.01"')+field('Minimum payment','minimum','number','min="0.01" step="0.01"')+field('Next due date','due','date')+field('APR (%)','apr','number','min="0" step="0.01"')+field('Credit limit (0 for loans)','limit','number','min="0" step="0.01"'),'Add debt');html+=sortByDueDate(state.debts,'due').map(d=>row(d.name,`${esc(d.type)} · ${d.apr==null?'APR not provided':num(d.apr)+'% APR'} · Minimum ${num(d.minimum)>0?money(d.minimum):'<span class="bad">Not entered</span>'} · Due ${d.due?pretty(d.due):d.dueDay?'<span class="warn">Day '+d.dueDay+' · set next date</span>':'<span class="bad">Not entered</span>'}${num(d.limit)>0?' · Limit '+money(d.limit):''}`,d.balance,`<label class="inline-label"><input type="checkbox" data-paid-debt="${esc(d.id)}" ${d.paid?'checked':''}>Minimum paid</label>${assignControl(d)}<button class="compact" data-edit-debt="${esc(d.id)}">Edit details</button><button class="compact danger-btn" data-remove-debt="${esc(d.id)}">Remove</button>`)).join('')||'<div class="empty">No debts yet.</div>';html+='<h3>Schedule an extra payment</h3>';if(state.debts.length&&state.paychecks.length)html+=frm('extra',select('Debt','debt',sortByDueDate(state.debts,'due').map(d=>[d.id,d.name]))+select('From paycheck','paycheck',state.paychecks.map(p=>[p.id,p.member+' · '+pretty(p.date)]))+field('Extra payment ($)','amount','number','min="0.01" step="0.01"'),'Schedule extra payment');else html+='<p class="hint">Add at least one debt and paycheck first.</p>';html+=state.extras.map(x=>row(state.debts.find(d=>d.id===x.debt)?.name||'Debt',`Extra payment · ${x.paid?'Paid':'Scheduled'}`,x.amount,`<label class="inline-label"><input type="checkbox" data-paid-extra="${esc(x.id)}" ${x.paid?'checked':''}>Paid</label><button class="compact danger-btn" data-remove-extra="${esc(x.id)}">Remove</button>`)).join('');html+='<p class="hint">Account balances and interest rates are entered manually and are not linked to your bank. Debt payments are treated as reductions in principal; this app does not calculate statement interest or provide financial advice.</p>'}
 if(tab==='Debt Payoff'){html+=window.DebtPlanner.render(state)}
 if(tab==='Transactions'){html+='<p class="hint">Choose a category for each charge so the spending pie chart can group restaurant meals, groceries, shopping and more. Older charges start as Uncategorized until you label them.</p>';html+=frm('expense',field('Expense description','name')+field('Amount ($)','amount','number','min="0.01" step="0.01"')+field('Transaction date','date','date')+categoryField('Spending category'),'Add expense');html+=[...state.transactions].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(x=>row(x.name,`${pretty(x.date)} · ${esc(x.kind)}`,x.amount,`${inlineCategoryPicker(x,'transaction')}<button class="compact danger-btn" data-remove-transaction="${esc(x.id)}">Remove</button>`)).join('')||'<div class="empty">No transactions recorded.</div>'}
+if(tab==='Bank Review'){html+=bankReviewHtml()}
 if(tab==='Settings'){html+='<p class="muted">Customize members and your starting available cash. These settings affect the combined household plan.</p>';html+=frm('opening',`<label class="field">Starting household cash ($)<input type="number" name="opening" min="0" step="0.01" value="${num(state.opening)}" required></label>`,'Save cash balance');html+=frm('member',field('New household member','name','text','maxlength="60"'),'Add household member');html+='<h3>Household members</h3>'+state.people.map(p=>row(p,'Available for paycheck assignment',0,`<button class="compact danger-btn" data-remove-member="${esc(p)}">Remove</button>`)).join('');html+='<h3>Website access</h3><p class="hint">Only approved signed-in people can access this household budget. Generate a one-time invitation code for another household member.</p><div class="bar"><button type="button" id="createInvite">Create 7-day invite</button></div><p class="hint">Invitation codes are sensitive. Share privately with the intended person; each code works once.</p><div id="inviteResult"></div>'}
 $('#view').innerHTML=html;if(tab==='Debt Payoff')window.DebtPlanner.bind(state);if(tab==='Dashboard'){window.DecemberForecast.bind(state,weekly=>{const amount=num(weekly);if(state.groceryWeekly!==amount){state.groceryWeekly=amount;save();}});bindSpendingBreakdown();}if(tab==='Forecast')window.ForecastStudio.bind(state,render)}
 function pay(entry,kind,checked){if(Boolean(entry.paid)===checked)return false;const amount=num(kind==='minimum'?entry.minimum:entry.amount);const debt=kind==='minimum'?entry:kind==='extra'?state.debts.find(d=>d.id===entry.debt):null;if(checked){if(debt&&debt.balance<amount){message('Payment exceeds the remaining debt balance.',true);return false}if(debt)debt.balance=num(debt.balance-amount);entry.paid=true;state.transactions.unshift({id:makeId(),source:entry.id,name:kind==='bill'?entry.name:(debt?.name||'Debt')+' payment',amount,date:today(),kind:kind==='bill'?'expense':'debt',category:kind==='bill'?categoryOfBill(entry):(debt?.type==='Credit Card'?'Credit Card Payments':'Other Debt Payments')})}else{const tx=state.transactions.find(t=>t.source===entry.id);if(tx){if(debt)debt.balance=num(debt.balance+tx.amount);state.transactions=state.transactions.filter(t=>t.id!==tx.id)}entry.paid=false}return true}
@@ -1506,6 +1638,18 @@ else if(kind==='opening'){if(!Number.isFinite(Number(v.opening))||Number(v.openi
 else if(kind==='member'){const name=v.name?.trim();if(!name||state.people.some(p=>p.toLowerCase()===name.toLowerCase())){message('Enter a unique household member name.',true);return}state.people.push(name)}
 save();render();message(kind==='paycheck'?'Paycheck added; saving to private household database.':'Saved successfully.');}
 function changed(e){const x=e.target;
+ if(x.id==='bankCsvInput'){
+  const file=x.files?.[0],sign=document.getElementById('bankDebitSign')?.value||'negative';
+  if(file)bankCsvImport(file,sign).catch(err=>message('CSV could not be imported for review: '+err.message,true));
+  x.value='';return;
+ }
+ if(x.hasAttribute('data-bank-category')){
+  const item=state.bankInbox.find(t=>t.id===x.dataset.bankCategory);
+  if(item&&expenseCategories.includes(x.value)&&item.category!==x.value){
+   item.category=x.value;bankConfirmId=null;const saved=save();render();
+   message(saved?'Pending category saved; nothing deducted.':'Could not save the category.',!saved);
+  }return;
+ }
  if(x.hasAttribute('data-transaction-category')||x.hasAttribute('data-bill-category')){
   const isBill=x.hasAttribute('data-bill-category');
   const item=(isBill?state.bills:state.transactions).find(row=>row.id===(isBill?x.dataset.billCategory:x.dataset.transactionCategory));
@@ -1519,6 +1663,9 @@ function changed(e){const x=e.target;
  }
  if(x.hasAttribute('data-assign')){const o=[...state.bills,...state.debts].find(p=>p.id===x.dataset.assign);if(o){o.assignment=x.value;save();render();message('Manual funding assignment saved.')}return}const configs=[['paidBill','bills','bill'],['paidDebt','debts','minimum'],['paidExtra','extras','extra']];for(const [attr,collection,kind] of configs){if(x.dataset[attr]===undefined)continue;const o=state[collection].find(p=>p.id===x.dataset[attr]);if(kind==='bill'&&o?.budgetOnly){message('This is a reference allocation, not a bill to pay.',true);render();return}if(o&&pay(o,kind,x.checked)){save();render();message(x.checked?'Payment recorded.':'Payment marked unpaid and reversed.')}else render();return}}
 function clicked(e){const button=e.target.closest('button');if(!button)return;
+if(button.id==='bankChooseCsv'){document.getElementById('bankCsvInput')?.click();return;}
+if(button.hasAttribute('data-bank-approve')){bankDecide(button.dataset.bankApprove,true);return;}
+if(button.hasAttribute('data-bank-skip')){bankDecide(button.dataset.bankSkip,false);return;}
 if(button.hasAttribute('data-add-paycheck')||button.hasAttribute('data-save-paycheck')||button.hasAttribute('data-submit-action')){
  e.preventDefault();
  if(button.hasAttribute('data-add-paycheck')||button.hasAttribute('data-save-paycheck'))paycheckNotice=null;
