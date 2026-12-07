@@ -177,7 +177,7 @@ function model(){
  for(const t of snapshot.transactions){
   if(!valid(t.date)||t.date<from||t.date>to)continue;
   const cat=t.kind==='income'?'income':'other',value=nonneg(t.amount);
-  if(value)rows.push({date:t.date,category:cat,name:String(t.name||'Recorded transaction'),amount:cat==='income'?value:-value});
+  if(value)rows.push({date:t.date,category:cat,name:String(t.name||'Recorded transaction'),amount:cat==='income'?value:-value,spendingCategory:t.category||'Uncategorized'});
  }
  for(const t of snapshot.whatIf){
   if(!valid(t.date)||t.date<from||t.date>to)continue;
@@ -207,10 +207,12 @@ function model(){
    else{modeText='Regular';cost=grocery;}
    carry=Math.max(0,carry+grocery-cost);
   }
-  w.shop=modeText;w.suggestedShopCost=cost;w.shopCost=grocery;
-  // Balance reserves the entire weekly grocery allocation, whether or not the
-  // recommended individual shopping trip would spend that much.
-  if(grocery){rows.push({date:w.from,category:'groceries',name:'Weekly groceries reserved (suggested '+modeText+' trip '+fmtCash(cost/100)+')',amount:-grocery});spent+=grocery;}
+  const spentInGroceries=-base.filter(e=>e.date>=w.from&&e.date<=w.to&&e.category==='other'&&e.spendingCategory==='Groceries').reduce((sum,e)=>sum+Math.min(0,e.amount),0);
+  const reserved=Math.max(0,grocery-spentInGroceries);
+  w.shop=modeText;w.suggestedShopCost=cost;w.shopCost=reserved;w.actualGrocerySpending=spentInGroceries;
+  // Actual grocery charges are counted as cash outflows already; reserve only
+  // the rest of the saved weekly allowance to avoid double-counting.
+  if(reserved){rows.push({date:w.from,category:'groceries',name:'Remaining weekly groceries reserved',amount:-reserved});spent+=reserved;}
  }
  rows.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
  const days=[],details=[];let balance=cents(options.cash);
@@ -272,7 +274,7 @@ function render(state){
  html+=field('Christmas total ($) · TBD until entered', 'fsChristmas','number',options.christmas,'min="0" step="25"');
  html+=field('Christmas estimated date','fsChristmasDate','date',options.christmasDate);
  html+=field('Cash safety cushion ($)','fsCushion','number',options.cushion,'min="0" step="50"');
- html+='</div><p class="hint">Gas and Christmas show TBD when their estimates are zero; they are not assumed to be free. The full weekly grocery amount is reserved when calculating ending cash; the Light/Regular/Stock-up suggestion is not a discount. Already recorded grocery purchases can be double-counted if you include both.</p></details>';
+ html+='</div><p class="hint">Gas and Christmas show TBD when their estimates are zero; they are not assumed to be free. The full weekly grocery allowance is accounted for. Recorded transactions categorized Groceries reduce the remaining reserve, preventing double-counting. Light/Regular/Stock-up suggestions do not change the budget.</p></details>';
  html+='<h3>Week-by-week cash forecast</h3><p class="hint">Three-month generation repeats saved schedules in this separate preview, never in Paychecks or Bills.</p>';
  const dangerWeeks=plan.weeks.filter(w=>w.low<0);
  if(dangerWeeks.length)html+='<div class="fs-timing-summary" role="alert"><strong>⚠ '+dangerWeeks.length+' week'+(dangerWeeks.length===1?'':'s')+' with negative projected cash before a later deposit</strong><p>Even a positive week-ending balance can hide a payment-timing shortage. Review the red weeks below.</p></div>';
