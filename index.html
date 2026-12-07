@@ -336,6 +336,12 @@
 .bank-actions button{white-space:normal}
 @media(max-width:550px){.bank-review{padding:11px}.bank-actions button{width:100%}.bank-pending-title{align-items:start}}
 
+
+.bank-connect-buttons{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:11px}
+.bank-connect-buttons button{white-space:normal}
+.bank-link-status{margin:10px 0 0;font-size:13px;color:#c7efff;line-height:1.6}
+.bank-link-names{margin:8px 0;font-size:13px;color:#a7efcd}
+@media(max-width:550px){.bank-connect-buttons button{width:100%}}
 </style></head><body>
 <div id="authScreen" class="auth-wrap"><div class="auth-card"><h1>Household Budget</h1><h2>Private access</h2><p id="authNote" class="auth-note">Sign in to see your private budget. The website does not publish card balances or transactions.</p>
 <div id="loginFields"><form id="authForm" novalidate><label class="field">Email<input id="loginEmail" type="email" autocomplete="email" required></label><label class="field">Password<input id="loginPassword" type="password" autocomplete="current-password" minlength="12" required></label><button id="signin" class="primary" type="button">Sign in</button><button id="signup" type="button">Create household login</button></form></div>
@@ -1225,7 +1231,7 @@ const pretty=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))return 'No date';const [y
 const seed=()=>({opening:0,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[],bankInbox:[],bankReviewed:[]});
 const normalize=o=>{const s=seed();if(!o||typeof o!=='object'||Array.isArray(o))return s;for(const k of ['people','paychecks','bills','debts','extras','transactions','bankInbox','bankReviewed'])if(Array.isArray(o[k]))s[k]=o[k].filter(item=>k==='people'?typeof item==='string'&&item.trim().length>0:!!item&&typeof item==='object'&&!Array.isArray(item));if(!s.people.length)s.people=['Member 1','Member 2'];if(Number.isFinite(Number(o.opening)))s.opening=num(o.opening);if(o.groceryWeekly!==undefined&&o.groceryWeekly!==null&&Number.isFinite(Number(o.groceryWeekly)))s.groceryWeekly=num(Math.max(0,Math.min(5000,Number(o.groceryWeekly))));return s};
 let storageWorking=true,state=seed(),revision=0,householdId=null,householdRole=null,saveBlocked=false,savePending=0,saveQueue=Promise.resolve();
-let tab='Dashboard',editing=null,pendingAction=null,paycheckNotice=null,bankConfirmId=null;const tabs=['Dashboard','Forecast','Paychecks','Bills','Debt & Credit','Debt Payoff','Transactions','Bank Review','Settings'];
+let tab='Dashboard',editing=null,pendingAction=null,paycheckNotice=null,bankConfirmId=null,plaidConnections=[],plaidConfigured=null,plaidBusy=false,plaidNotice='';const tabs=['Dashboard','Forecast','Paychecks','Bills','Debt & Credit','Debt Payoff','Transactions','Bank Review','Settings'];
 const $=s=>document.querySelector(s);
 function save(){
  if(!window.budgetDB||!householdId||saveBlocked){message('Budget cannot be saved. Export a backup and use Reload latest after resolving the connection.',true);return false}
@@ -1457,16 +1463,119 @@ function bankPossibleDuplicates(q){
  for(const d of state.debts)if(near(d.due)&&Math.round(num(d.minimum)*100)===cents)out.push('Debt minimum: '+d.name);
  return [...new Set(out)].slice(0,3);
 }
+
+/* Sandbox Plaid bridge. All requests are authenticated via the signed-in
+   Supabase client. Secrets and access tokens never enter this browser. */
+async function bankRemote(action,extra={}){
+ if(!window.budgetDB)throw Error('Sign in to use Plaid Sandbox');
+ const {data,error}=await window.budgetDB.functions.invoke('plaid-bank',{body:{action,...extra}});
+ if(error){
+  let message=error.message||'Bank connection request failed';
+  try{const detail=await error.context?.json?.();if(detail?.error)message=detail.error}catch{}
+  throw Error(message);
+ }
+ if(data?.error)throw Error(data.error);
+ return data||{};
+}
+async function plaidStatus(){
+ if(!householdId)return;
+ try{
+  const data=await bankRemote('status');
+  plaidConnections=data.connected||[];
+  plaidConfigured=data.configured===true;
+  plaidNotice=plaidConfigured?'Sandbox service ready.':'Plaid Sandbox keys are not available to the backend; check the Supabase Secrets settings.';
+  if(tab==='Bank Review')render();
+ }catch(error){
+  plaidNotice='Sandbox status could not be checked: '+String(error.message||error);
+  if(tab==='Bank Review')render();
+ }
+}
+async function plaidLoadLink(){
+ if(window.Plaid)return;
+ await new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src='https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+  script.async=true;
+  script.onload=resolve;
+  script.onerror=()=>reject(Error('Plaid Link could not load in this browser. Try Chrome.'));
+  document.head.appendChild(script);
+ });
+ if(!window.Plaid)throw Error('Plaid Link did not initialize');
+}
+async function plaidConnect(){
+ if(plaidBusy)return;
+ plaidBusy=true;render();
+ try{
+  const result=await bankRemote('link_token');
+  if(!result.link_token)throw Error('Plaid did not return a Link token');
+  await plaidLoadLink();
+  const handler=window.Plaid.create({
+   token:result.link_token,
+   onSuccess:(public_token,metadata)=>{
+    (async()=>{
+     plaidNotice='Link authorized; securely saving your Sandbox connection...';
+     if(tab==='Bank Review')render();
+     await bankRemote('exchange',{public_token,institution_name:metadata?.institution?.name||'Sandbox test bank'});
+     await plaidStatus();
+     await plaidRefresh();
+    })().catch(err=>{
+     plaidNotice='Sandbox bank connection failed: '+String(err.message||err);
+     if(tab==='Bank Review')render();
+     message(plaidNotice,true);
+    });
+   },
+   onExit:(error)=>{
+    if(error){plaidNotice='Plaid Link closed: '+String(error.error_code||'not completed');if(tab==='Bank Review')render();}
+   }
+  });
+  handler.open();
+ }catch(error){
+  plaidNotice='Could not start Sandbox Link: '+String(error.message||error);
+  if(tab==='Bank Review')render();
+  message(plaidNotice,true);
+ }finally{plaidBusy=false;if(tab==='Bank Review')render();}
+}
+async function plaidRefresh(){
+ if(plaidBusy)return;
+ plaidBusy=true;render();
+ try{
+  const sync=await bankRemote('sync');
+  const known=new Set([...(state.bankInbox||[]).map(t=>t.key),...(state.bankReviewed||[]).map(t=>t.key),...state.transactions.filter(t=>t.bankKey).map(t=>t.bankKey)]);
+  let added=0,ignored=0;
+  for(const t of sync.transactions||[]){
+   if(typeof t.key!=='string'||!t.key.startsWith('plaid:')||!validDate(t.date)||!Number.isFinite(Number(t.amount))||Number(t.amount)<=0){ignored++;continue}
+   if(known.has(t.key)){ignored++;continue}
+   if(state.bankInbox.length>=1000)break;
+   state.bankInbox.push({id:makeId(),key:t.key,name:String(t.name||'Bank purchase').slice(0,120),
+     date:t.date,amount:num(t.amount),category:safeCategory(t.category),importedFrom:'Plaid Sandbox'});
+   known.add(t.key);added++;
+  }
+  const saved=added?save():true;
+  plaidNotice='Sandbox refreshed: '+added+' new charge'+(added===1?'':'s')+' awaiting your approval; '+ignored+' already reviewed, pending, or excluded. No transactions were automatically approved.';
+  if(!saved)plaidNotice+=' Warning: pending queue was not saved.';
+  const status=await bankRemote('status');
+  plaidConnections=status.connected||[];plaidConfigured=status.configured===true;
+  render();message(plaidNotice,!saved);
+ }catch(error){
+  plaidNotice='Sandbox sync failed: '+String(error.message||error);
+  render();message(plaidNotice,true);
+ }finally{plaidBusy=false;if(tab==='Bank Review')render();}
+}
+
 function bankReviewHtml(){
  const q=state.bankInbox||[],hist=state.bankReviewed||[];
  let s='<section class="bank-review"><h3>Approval-first bank imports</h3><p class="hint">No incoming bank transaction affects the Dashboard, Transactions, or spending pie chart until you explicitly approve it.</p>';
- s+='<div class="bank-connection"><strong>Fifth Third connection: not connected yet</strong><p>We still need a secure Plaid developer setup before live transactions can sync. No bank credentials or account numbers belong in this website or this chat.</p><a href="https://dashboard.plaid.com/signup" rel="noopener noreferrer" target="_blank">Create a Plaid developer account</a></div>';
+ s+='<div class="bank-connection"><strong>Plaid Sandbox · '+(plaidConnections.length?plaidConnections.length+' test bank'+(plaidConnections.length===1?'':'s')+' connected':'Ready to connect a test bank')+'</strong><p>Test connections use simulated banking data only. <strong>Your real Fifth Third account is NOT connected.</strong> Transactions never affect your budget until you approve them.</p>';
+ if(plaidConnections.length)s+='<p class="bank-link-names">Connected test banks: '+plaidConnections.map(x=>esc(x.institution_name)).join(', ')+'</p>';
+ s+='<div class="bank-connect-buttons"><button type="button" class="primary" id="bankPlaidConnect"'+(plaidBusy?' disabled':'')+'>Connect Sandbox test bank</button><button type="button" class="compact" id="bankPlaidSync"'+(plaidBusy||!plaidConnections.length?' disabled':'')+'>Fetch test transactions</button></div>';
+ if(plaidNotice)s+='<p class="bank-link-status" role="status">'+esc(plaidNotice)+'</p>';
+ s+='</div>';
  s+='<div class="bank-upload"><h4>Test the review queue with a CSV export</h4><p class="hint">Choose a CSV export with Date, Description and Amount (or Debit/Credit). Only spending is imported into the waiting queue; deposits are skipped. The raw file is never stored.</p><label>In an Amount column, spending amounts are <select id="bankDebitSign"><option value="negative">Negative numbers</option><option value="positive">Positive numbers</option></select></label><input type="file" id="bankCsvInput" accept=".csv,text/csv" hidden><button type="button" id="bankChooseCsv" class="compact">Choose CSV to review</button><p class="hint">If positive values include both deposits and spending, use an export with separate Debit and Credit columns instead.</p></div>';
  s+='<h4>'+q.length+' pending approval'+(q.length===1?'':'s')+'</h4>';
  if(!q.length)s+='<p class="bank-empty">Nothing to review. Your budget has not been changed.</p>';
  for(const t of [...q].sort((a,b)=>b.date.localeCompare(a.date))){
   const matches=bankPossibleDuplicates(t);
-  s+='<article class="bank-pending"><div class="bank-pending-title"><div><strong>'+esc(t.name)+'</strong><small>'+esc(pretty(t.date))+'</small></div><strong>'+money(t.amount)+'</strong></div>';
+  s+='<article class="bank-pending"><div class="bank-pending-title"><div><strong>'+esc(t.name)+'</strong><small>'+esc(pretty(t.date))+' · '+esc(t.importedFrom||'CSV import')+'</small></div><strong>'+money(t.amount)+'</strong></div>';
   if(matches.length)s+='<p class="bank-duplicate"><strong>⚠ Possible duplicate:</strong> '+matches.map(esc).join(' · ')+'. Choose Already counted if this payment is already in your budget.</p>';
   s+='<label>Category <select data-bank-category="'+esc(t.id)+'">'+expenseCategories.map(c=>'<option value="'+esc(c)+'"'+(safeCategory(t.category)===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label>';
   s+='<div class="bank-actions"><button type="button" class="primary" data-bank-approve="'+esc(t.id)+'">'+(bankConfirmId===t.id?'Confirm extra expense':'Approve new expense')+'</button><button type="button" class="compact" data-bank-skip="'+esc(t.id)+'">Already counted / Skip</button></div>';
@@ -1497,7 +1606,7 @@ function bankDecide(id,approve){
  const match=bankPossibleDuplicates(t).length>0;
  if(approve&&match&&bankConfirmId!==id){bankConfirmId=id;render();message('Possible duplicate. Choose Confirm extra expense only if this is a different payment.');return}
  bankConfirmId=null;
- if(approve)state.transactions.unshift({id:makeId(),bankKey:t.key,importedFrom:'Bank CSV review',name:t.name,amount:num(t.amount),date:t.date,kind:'expense',category:safeCategory(t.category)});
+ if(approve)state.transactions.unshift({id:makeId(),bankKey:t.key,importedFrom:t.importedFrom||'Bank CSV review',name:t.name,amount:num(t.amount),date:t.date,kind:'expense',category:safeCategory(t.category)});
  state.bankReviewed.push({key:t.key,decision:approve?'approved':'skipped'});
  state.bankInbox=state.bankInbox.filter(q=>q.id!==id);
  const saved=save();render();message(approve?'Approved: added to Transactions.':'Marked already counted/skipped; no expense was added.',!saved);
@@ -1666,6 +1775,8 @@ function changed(e){const x=e.target;
  }
  if(x.hasAttribute('data-assign')){const o=[...state.bills,...state.debts].find(p=>p.id===x.dataset.assign);if(o){o.assignment=x.value;save();render();message('Manual funding assignment saved.')}return}const configs=[['paidBill','bills','bill'],['paidDebt','debts','minimum'],['paidExtra','extras','extra']];for(const [attr,collection,kind] of configs){if(x.dataset[attr]===undefined)continue;const o=state[collection].find(p=>p.id===x.dataset[attr]);if(kind==='bill'&&o?.budgetOnly){message('This is a reference allocation, not a bill to pay.',true);render();return}if(o&&pay(o,kind,x.checked)){save();render();message(x.checked?'Payment recorded.':'Payment marked unpaid and reversed.')}else render();return}}
 function clicked(e){const button=e.target.closest('button');if(!button)return;
+if(button.id==='bankPlaidConnect'){plaidConnect();return;}
+if(button.id==='bankPlaidSync'){plaidRefresh();return;}
 if(button.id==='bankChooseCsv'){document.getElementById('bankCsvInput')?.click();return;}
 if(button.hasAttribute('data-bank-approve')){bankDecide(button.dataset.bankApprove,true);return;}
 if(button.hasAttribute('data-bank-skip')){bankDecide(button.dataset.bankSkip,false);return;}
@@ -1688,7 +1799,7 @@ if(button.hasAttribute('data-add-paycheck')||button.hasAttribute('data-save-payc
 if(button.id==='createInvite'){
  (async()=>{const {data,error}=await window.budgetDB.rpc('issue_invite');if(error){message('Could not create invite: '+error.message,true);return} const el=$('#inviteResult');if(el){el.textContent='One-time invitation code: '+data;el.className='notice'}})();return;
 }
-if(button.dataset.tab){tab=button.dataset.tab;editing=null;clearMessage();render();return}if(button.dataset.confirmAction!==undefined&&pendingAction){
+if(button.dataset.tab){tab=button.dataset.tab;editing=null;clearMessage();render();if(tab==='Bank Review')plaidStatus();return}if(button.dataset.confirmAction!==undefined&&pendingAction){
  const action=pendingAction;pendingAction=null;editing=null;
  state=action.type==='reset'?seed():normalize(action.data);
  const ok=save();tab='Dashboard';render();message((action.type==='reset'?'The household budget reset was requested.':'Backup loaded into the shared household budget. Saving...')+(ok?'':' Not yet saved.'),!ok);return;
@@ -1706,8 +1817,8 @@ $('#importBackup').addEventListener('click',()=>$('#backupFile').click());$('#ba
 $('#resetData').addEventListener('click',()=>{pendingAction={type:'reset'};render();message('Please confirm above before replacing the shared household budget.')});
 $('#reloadLatest').addEventListener('click',()=>window.loadHouseholdBudget?.());
 $('#logout').addEventListener('click',async()=>{await saveQueue;await window.budgetDB?.auth.signOut();window.showLogin?.();});
-window.showBudget=({household,role,state:remoteState,remoteRevision,email})=>{householdId=household;householdRole=role;state=normalize(remoteState);revision=remoteRevision;saveBlocked=false;savePending=0;saveQueue=Promise.resolve();tab='Dashboard';editing=null;pendingAction=null;paycheckNotice=null;window.ForecastStudio.clear();$('#appRoot').hidden=false;$('#authScreen').hidden=true;$('#signedIn').textContent=email;updateSync('Saved');render();};
-window.showLogin=()=>{householdId=null;window.ForecastStudio.clear();$('#appRoot').hidden=true;$('#authScreen').hidden=false;};
+window.showBudget=({household,role,state:remoteState,remoteRevision,email})=>{householdId=household;householdRole=role;state=normalize(remoteState);revision=remoteRevision;saveBlocked=false;savePending=0;saveQueue=Promise.resolve();tab='Dashboard';editing=null;pendingAction=null;paycheckNotice=null;plaidConnections=[];plaidConfigured=null;plaidBusy=false;plaidNotice='';window.ForecastStudio.clear();$('#appRoot').hidden=false;$('#authScreen').hidden=true;$('#signedIn').textContent=email;updateSync('Saved');render();};
+window.showLogin=()=>{householdId=null;plaidConnections=[];plaidConfigured=null;plaidNotice='';window.ForecastStudio.clear();$('#appRoot').hidden=true;$('#authScreen').hidden=false;};
 
 })();
 </script><script>
