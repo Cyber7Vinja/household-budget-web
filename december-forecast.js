@@ -161,12 +161,13 @@ function makeForecast(state,options={}){
    else {mode='Regular';factor=1;reason='Allow a normal grocery trip while keeping cash for upcoming bills.';}
   }
   const suggested=Math.round(weeklyBase*factor);
-  const reserved=weeklyBase;
+  // Recorded grocery purchases are already expenses. Reserve only the unspent
+  // portion of this week's allowance to avoid subtracting them twice.
+  const recordedGrocery=events.filter(e=>e.kind==='transaction'&&e.date>=w.start&&e.date<=w.end&&(state.transactions||[]).some(t=>t.id===e.source&&t.category==='Groceries')).reduce((sum,e)=>sum-e.amount,0);
+  const reserved=Math.max(0,weeklyBase-recordedGrocery);
   carriedGroceryAllowance=Math.max(0,carriedGroceryAllowance+weeklyBase-suggested);
-  w.mode=mode;w.cost=reserved;w.suggested=suggested;w.why=reason;w.forwardLowest=lowest;
-  // Reserve the entire saved grocery allowance in projected cash, even if a
-  // lighter physical shopping trip is recommended.
-  if(reserved){groceryEvents.push({date:w.start,kind:'grocery',title:'Weekly groceries reserved (shopping suggestion '+money(suggested)+')',amount:-reserved});spentGroceries+=reserved;}
+  w.mode=mode;w.cost=reserved;w.recordedGrocery=recordedGrocery;w.suggested=suggested;w.why=reason;w.forwardLowest=lowest;
+  if(reserved){groceryEvents.push({date:w.start,kind:'grocery',title:'Remaining weekly grocery allowance (after recorded groceries)',amount:-reserved});spentGroceries+=reserved;}
  }
  const all=events.concat(groceryEvents);
  const eventMap=new Map();
@@ -290,7 +291,7 @@ function weeklyBreakdown(f,context){
   }else html+='<p class="hint">No dated activity this week.</p>';
   html+='</details></article>';
  }
- html+='<p class="hint"><strong>Cash shown is after reserving the FULL saved weekly grocery budget</strong>, not merely the suggested shopping-trip amount. Scheduled debt minimums are deducted, not full outstanding debt balances. House is excluded. Christmas and gas are not deducted until you enter estimates; <strong>TBD does not mean $0 spending</strong>. If you also enter grocery purchases as transactions, check for double-counting.</p></section>';
+ html+='<p class="hint"><strong>Cash shown includes your FULL saved weekly grocery budget</strong>: recorded grocery purchases count toward that amount, and only the remaining allowance is reserved. If purchases exceed the budget, the excess is also deducted. Scheduled debt minimums are deducted, not full outstanding debt balances. House is excluded. Christmas and gas are not deducted until you enter estimates; <strong>TBD does not mean $0 spending</strong>. If you also enter grocery purchases as transactions, check for double-counting.</p></section>';
  return html;
 }
 function render(state){
@@ -298,7 +299,7 @@ function render(state){
  const cell=(label,value,css='')=>'<div class="dec-stat"><small>'+esc(label)+'</small><strong class="'+css+'">'+round(value)+'</strong></div>';
  let html='<section id="decForecast"><div class="dec-lede"><strong>November 23 – December 31, 2026</strong>. Plan weekly income and spending with your actual saved bills and paychecks. The house payment is ignored in these forecasts. Christmas and gas remain unbudgeted until you enter estimates.</div>';
  html+='<div class="dec-stats">'+cell('November 30 cash',s.novClose,s.novClose<0?'dec-red':'')+cell('December 31 cash',s.decClose,s.decClose<0?'dec-red':'')+cell('Total Christmas scenario',s.christmasCost)+cell('Weekly gas allowance',cents(f.options.gasWeekly))+'</div>';
- html+='<div class="wk-warning"><strong>Not a final after-everything balance</strong><p>All saved dated bills, minimum debt payments, expenses, and your <strong>full weekly grocery budget</strong> are deducted. Gas and Christmas have no estimates yet and are <strong>not deducted</strong>. Enter amounts below to include them. Only your grocery budget saves automatically.</p></div>';
+ html+='<div class="wk-warning"><strong>Not a final after-everything balance</strong><p>All saved dated bills, minimum debt payments, expenses, and your <strong>weekly grocery budget (minus any grocery purchases already recorded)</strong> are deducted. Gas and Christmas have no estimates yet and are <strong>not deducted</strong>. Enter amounts below to include them. Only your grocery budget saves automatically.</p></div>';
  html+='<details id="wkPlanDetails" class="wk-plan-details" '+(ui.controlsOpen?'open':'')+'><summary><strong>Christmas, gas & groceries — edit estimates</strong><span>Change amounts whenever you have a clearer picture.</span></summary>';
  html+='<div class="dec-inputs"><label class="field">Christmas spending estimate ($)<input id="decChristmas" type="number" min="0" max="100000" step="25" value="'+f.options.christmas+'" placeholder="TBD"></label><label class="field">Christmas shopping date (estimated)<input id="decChristmasDate" type="date" min="2026-12-01" max="2026-12-31" value="'+esc(f.options.christmasDate)+'"></label><label class="field">Gas allowance each week ($)<input id="decGasWeekly" type="number" min="0" max="10000" step="10" value="'+f.options.gasWeekly+'" placeholder="TBD"></label><label class="field">Weekly groceries reserved each week ($) · saves automatically<input id="decWeekly" type="number" min="0" max="5000" step="5" value="'+f.options.weekly+'"></label><label class="field">Minimum cash cushion ($)<input id="decBuffer" type="number" min="0" max="50000" step="50" value="'+f.options.buffer+'"></label><label class="field">Starting cash before Nov 23 entries ($)<input id="decOpening" type="number" step="0.01" value="'+(f.options.opening===null?Number(state.opening)||0:f.options.opening)+'"></label><label class="field">Other spending through Nov 30 ($)<input id="decNovExtra" type="number" min="0" step="10" value="'+f.options.novExtra+'"></label><label class="field">Other December spending ($)<input id="decDecExtra" type="number" min="0" step="10" value="'+f.options.decExtra+'"></label><label class="field"><span>Other undated bills still unpaid in November?</span><span class="dec-check"><input type="checkbox" id="decNovUndated" '+(f.options.novUndated?'checked':'')+'> Reserve these too</span></label></div>';
  html+='<p class="hint">Changes to weekly groceries save to your shared household budget automatically. Other fields here are temporary planning estimates. Christmas and gas remain TBD until you enter an amount; the grocery budget is reserved for planning rather than verified purchases.</p></details>';
