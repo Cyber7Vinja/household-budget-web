@@ -342,6 +342,43 @@
 .bank-link-status{margin:10px 0 0;font-size:13px;color:#c7efff;line-height:1.6}
 .bank-link-names{margin:8px 0;font-size:13px;color:#a7efcd}
 @media(max-width:550px){.bank-connect-buttons button{width:100%}}
+
+/* Present-day dashboard: fixed old forecasts deliberately not rendered. */
+.live-dashboard{display:grid;gap:15px;margin:10px 0}
+.live-dash-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.live-dash-head h3{margin:0 0 5px;font-size:19px}
+.live-dash-head p{margin:0;color:#b9cbe2;font-size:13px;line-height:1.5}
+.live-date-label{border-radius:20px;border:1px solid #456c83;padding:5px 10px;color:#b5dcec;font-size:12px;white-space:nowrap}
+.live-dash-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.live-dash-metric{background:#172638;border:1px solid #425872;border-top:4px solid #6687a5;padding:15px;border-radius:12px;min-width:0;display:grid;gap:8px}
+.live-dash-metric small{font-size:12px;color:#cbd8e7;line-height:1.5}
+.live-dash-metric strong{font-size:clamp(20px,2.1vw,28px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.live-dash-metric span{font-size:11px;color:#b2c4d9;line-height:1.5}
+.live-expense{border-top-color:#ff8797}.live-expense strong{color:#ffc3ca}
+.live-income{border-top-color:#52c98f}.live-income strong{color:#aaf0ce}
+.live-planned{border-top-color:#f4bd69}.live-planned strong{color:#fce2a0}
+.live-queue{border-top-color:#74b7f5}.live-queue strong{color:#c6e5ff}
+.live-dash-panel{border:1px solid #435975;background:#132133;border-radius:13px;padding:16px;display:grid;gap:13px}
+.live-dash-subhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.live-dash-subhead h3{font-size:18px;margin:0 0 4px}
+.live-dash-subhead p{font-size:12px;color:#b5c9e1;margin:0;line-height:1.5}
+.live-dash-due-list{display:grid}
+.live-dash-due{display:grid;grid-template-columns:105px minmax(0,1fr) auto 95px;gap:12px;align-items:center;padding:11px 3px;border-top:1px solid #34475d}
+.live-dash-due time{font-size:12px;color:#d3e2ef}
+.live-dash-due-name{min-width:0;display:grid;gap:4px}
+.live-dash-due-name strong{font-size:13px;overflow-wrap:anywhere}
+.live-dash-due-name small{font-size:11px;color:#b8c5d9}
+.live-dash-due b{text-align:right;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.live-dash-due-tag{font-size:11px;border-radius:20px;padding:5px 9px;text-align:center;font-weight:700}
+.live-due-soon{background:#554024;color:#ffdfa0;border:1px solid #d5a762}
+.live-due-planned{background:#20425c;color:#bce4ff;border:1px solid #3b789e}
+.live-dash-empty{color:#c5d6e8;font-size:13px;line-height:1.6;margin:0;padding:12px;background:#1a2b41;border-radius:10px}
+.live-dash-more{font-size:12px;color:#dce9fa;margin:0}
+.live-dash-footnote{border-top:1px solid #34475d;padding-top:12px;margin:0;color:#b9c6d9;font-size:12px;line-height:1.6}
+@media(max-width:1080px){.live-dash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.live-dash-due{grid-template-columns:85px minmax(0,1fr) auto;gap:7px}.live-dash-due-tag{grid-column:2/4;justify-self:start}.live-dash-panel{padding:13px}}
+@media(max-width:420px){.live-dash-metrics{grid-template-columns:1fr 1fr;gap:8px}.live-dash-metric{padding:11px}.live-dash-metric strong{font-size:19px}.live-dash-metric small{font-size:11px}}
+
 </style></head><body>
 <div id="authScreen" class="auth-wrap"><div class="auth-card"><h1>Household Budget</h1><h2>Private access</h2><p id="authNote" class="auth-note">Sign in to see your private budget. The website does not publish card balances or transactions.</p>
 <div id="loginFields"><form id="authForm" novalidate><label class="field">Email<input id="loginEmail" type="email" autocomplete="email" required></label><label class="field">Password<input id="loginPassword" type="password" autocomplete="current-password" minlength="12" required></label><button id="signin" class="primary" type="button">Sign in</button><button id="signup" type="button">Create household login</button></form></div>
@@ -1291,7 +1328,7 @@ const sortByDueDate=(items,field)=>[...items].sort((a,b)=>{
  return left.localeCompare(right)||String(a?.name||'').localeCompare(String(b?.name||''),undefined,{sensitivity:'base'})||String(a?.id||'').localeCompare(String(b?.id||''));
 });
 
-let spendingView='projected',spendingMonth='all';
+let spendingView='recorded';
 const spendingColors={
  'Uncategorized':'#94a3b8','Restaurants & Takeout':'#fb923c','Groceries':'#34d399',
  'Groceries reserved':'#0ea5a5','Housing & Rent':'#a78bfa','Utilities':'#38bdf8',
@@ -1304,45 +1341,91 @@ const spendingColors={
  'Other':'#64748b','Other planned expenses':'#eab308'
 };
 const spendingColor=c=>spendingColors[c]||'#64748b';
-function spendingRows(budget,view){
- const rows=[];
- if(view==='recorded'){
-  for(const t of budget.transactions||[]){
-   if(!validDate(t.date)||!(Number(t.amount)>0))continue;
-   const fallback=t.kind==='debt'?'Other Debt Payments':'Uncategorized';
-   rows.push({date:t.date,amount:Math.round(num(t.amount)*100),category:expenseCategories.includes(t.category)?t.category:fallback});
-  }
- }else{
-  const forecast=window.DecemberForecast.forecast(budget);
-  for(const e of forecast.events){
-   if(e.amount>=0)continue;
-   let category='Other planned expenses';
-   if(['bill','undated'].includes(e.kind)){
-    const bill=(budget.bills||[]).find(b=>b.id===e.source);
-    category=bill?categoryOfBill(bill):'Uncategorized';
-   }else if(['minimum','minimum-estimated'].includes(e.kind))category='Credit Card Payments';
-   else if(['minimum-other','minimum-other-estimated','extra'].includes(e.kind))category='Other Debt Payments';
-   else if(e.kind==='grocery')category='Groceries reserved';
-   else if(e.kind==='gas')category='Gas & Fuel';
-   else if(e.kind==='christmas')category='Gifts & Holidays';
-   else if(e.kind==='transaction'){
-    const t=(budget.transactions||[]).find(x=>x.id===e.source);
-    category=t?(expenseCategories.includes(t.category)?t.category:t.kind==='debt'?'Other Debt Payments':'Uncategorized'):'Uncategorized';
-   }
-   rows.push({date:e.date,amount:-e.amount,category});
-  }
+
+/* The Dashboard is a rolling, read-only snapshot. It never edits or purges
+   the household's saved transactions, bills, loans, and Plaid approval queue. */
+function dashboardDueItems(budget,start=today(),end=addDays(start,29)){
+ const items=[];
+ const qualifies=(date,paid,amount)=>validDate(date)&&date>=start&&date<=end&&!paid&&Number(amount)>0;
+ for(const b of budget.bills||[]){
+  if(b.budgetOnly||!qualifies(b.date,b.paid,b.amount))continue;
+  // Child changes replace a parent occurrence on the same due date.
+  if(!b.parent&&(budget.bills||[]).some(c=>c.parent===b.id&&c.date===b.date))continue;
+  const category=categoryOfBill(b);
+  items.push({id:b.id,date:b.date,name:String(b.name||'Bill'),kind:'Bill',amount:num(b.amount),category});
  }
- return rows;
+ for(const d of budget.debts||[]){
+  if(!qualifies(d.due,d.paid,d.minimum)||!(Number(d.balance)>0))continue;
+  const card=String(d.type||'').toLowerCase()==='credit card';
+  items.push({id:d.id,date:d.due,name:String(d.name||'Debt')+' minimum',kind:card?'Credit card':'Loan or debt',amount:num(d.minimum),
+    category:card?'Credit Card Payments':'Other Debt Payments'});
+ }
+ for(const extra of budget.extras||[]){
+  const pay=(budget.paychecks||[]).find(p=>p.id===extra.pay);
+  if(!qualifies(pay?.date,extra.paid,extra.amount))continue;
+  const debt=(budget.debts||[]).find(d=>d.id===extra.debt);
+  items.push({id:extra.id,date:pay.date,name:String(debt?.name||'Debt')+' extra payment',kind:'Extra payment',amount:num(extra.amount),
+    category:'Other Debt Payments'});
+ }
+ return items.sort((a,b)=>a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name));
 }
-function spendingSummary(budget,view,month){
+function dashboardRecorded(budget,now=today()){
+ const month=now.slice(0,7);
+ return (budget.transactions||[]).filter(t=>validDate(t.date)&&t.date.slice(0,7)===month&&t.date<=now&&
+  ['expense','debt'].includes(t.kind)&&Number(t.amount)>0);
+}
+function dashboardCurrent(budget){
+ const start=today(),end=addDays(start,29);
+ const recorded=dashboardRecorded(budget,start);
+ const income=(budget.paychecks||[]).filter(p=>validDate(p.date)&&p.date.slice(0,7)===start.slice(0,7)&&p.date<=start&&Number(p.amount)>0);
+ const upcoming=dashboardDueItems(budget,start,end);
+ const total=items=>items.reduce((sum,item)=>sum+num(item.amount),0);
+ return {start,end,recorded,income,upcoming,actualOut:total(recorded),paychecks:total(income),plannedOut:total(upcoming),pending:(budget.bankInbox||[]).length};
+}
+function renderCurrentDashboard(budget){
+ const snap=dashboardCurrent(budget);
+ const thisMonth=new Date(+snap.start.slice(0,4),+snap.start.slice(5,7)-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
+ let html='<section class="live-dashboard" aria-label="Current budget overview"><div class="live-dash-head"><div><h3>Current household overview</h3><p>Today is '+esc(pretty(snap.start))+'. Only current-month activity and saved upcoming due dates appear here.</p></div><span class="live-date-label">Updates automatically each day</span></div>';
+ const stats=[
+  {label:'Recorded spending · '+thisMonth,value:money(snap.actualOut),description:'Saved expenses and debt payments this month',color:'expense'},
+  {label:'Paychecks entered · '+thisMonth,value:money(snap.paychecks),description:'Only income dates already recorded',color:'income'},
+  {label:'Saved payments · next 30 days',value:money(snap.plannedOut),description:snap.upcoming.length+' unpaid bills or debt payments with dates',color:'planned'},
+  {label:'Bank purchases awaiting approval',value:String(snap.pending),description:'Not counted until you approve each charge',color:'queue'},
+ ];
+ html+='<div class="live-dash-metrics">'+stats.map(s=>'<div class="live-dash-metric live-'+s.color+'"><small>'+esc(s.label)+'</small><strong>'+esc(s.value)+'</strong><span>'+esc(s.description)+'</span></div>').join('')+'</div>';
+ html+='<div class="live-dash-panel"><div class="live-dash-subhead"><div><h3>Upcoming saved payments</h3><p>'+esc(pretty(snap.start))+' to '+esc(pretty(snap.end))+' · only unpaid entries with valid upcoming due dates</p></div><button type="button" class="compact" data-tab="Bills">Open Bills</button></div>';
+ if(!snap.upcoming.length)html+='<p class="live-dash-empty">No dated bills or debt payments are scheduled in the next 30 days. Check Bills and Debt & Credit if you need to update their due dates.</p>';
+ else{
+  html+='<div class="live-dash-due-list">';
+  for(const item of snap.upcoming.slice(0,12)){
+   const soon=item.date<=addDays(snap.start,7);
+   html+='<div class="live-dash-due"><time>'+esc(pretty(item.date))+'</time><div class="live-dash-due-name"><strong>'+esc(item.name)+'</strong><small>'+esc(item.kind)+'</small></div><b>'+money(item.amount)+'</b><span class="live-dash-due-tag '+(soon?'live-due-soon':'live-due-planned')+'">'+(soon?'Due soon':'Scheduled')+'</span></div>';
+  }
+  html+='</div>';
+  if(snap.upcoming.length>12)html+='<p class="live-dash-more">+'+(snap.upcoming.length-12)+' more dated payments are included in the total. Check Bills and Debt & Credit for the complete list.</p>';
+ }
+ html+='<p class="live-dash-footnote">Old forecast dates and previous months are not displayed here. Earlier records are preserved in their original tabs. Amounts are based on saved entries, not a verified live bank balance; recurring bills without updated future dates may not appear.</p></div></section>';
+ return html;
+}
+
+function spendingRows(budget,view){
+ if(view==='recorded'){
+  return dashboardRecorded(budget).map(t=>({
+   date:t.date,amount:Math.round(num(t.amount)*100),
+   category:expenseCategories.includes(t.category)?t.category:t.kind==='debt'?'Other Debt Payments':'Uncategorized'
+  }));
+ }
+ return dashboardDueItems(budget).map(item=>({
+  date:item.date,amount:Math.round(item.amount*100),category:item.category
+ }));
+}
+function spendingSummary(budget,view){
  const source=spendingRows(budget,view);
- const months=[...new Set(source.map(r=>r.date.slice(0,7)))].sort();
- const period=month==='all'||months.includes(month)?month:'all';
- const filtered=source.filter(r=>period==='all'||r.date.startsWith(period));
  const groups=new Map();
- for(const item of filtered)groups.set(item.category,(groups.get(item.category)||0)+item.amount);
- const categories=[...groups].map(([name,amount])=>({name,amount})).sort((a,b)=>b.amount-a.amount||a.name.localeCompare(b.name));
- return {months,period,categories,total:categories.reduce((sum,r)=>sum+r.amount,0),entries:filtered.length};
+ for(const item of source)groups.set(item.category,(groups.get(item.category)||0)+item.amount);
+ const categories=[...groups].map(([name,amount])=>({name,amount}))
+  .sort((a,b)=>b.amount-a.amount||a.name.localeCompare(b.name));
+ return {categories,total:categories.reduce((sum,r)=>sum+r.amount,0),entries:source.length};
 }
 function spendingPieSvg(categories,total){
  const cx=130,cy=130,r=101;
@@ -1363,19 +1446,11 @@ function spendingPieSvg(categories,total){
  return result+'</svg>';
 }
 function renderSpendingBreakdown(budget){
- const summary=spendingSummary(budget,spendingView,spendingMonth);
- spendingMonth=summary.period;
- const label=spendingView==='recorded'?'Recorded transactions':'Projected cash outflows';
- let html='<section id="spendingBreakdown" class="spb-panel" aria-label="Spending breakdown"><div class="spb-head"><div><h3>Where your money goes</h3><p>See your spending by category. Label your charges in the Bills and Transactions tabs.</p></div><div class="spb-controls">';
- html+='<label>Show <select id="spbMode" aria-label="Spending chart type"><option value="projected"'+(spendingView==='projected'?' selected':'')+'>Projected money out</option><option value="recorded"'+(spendingView==='recorded'?' selected':'')+'>Recorded transactions</option></select></label>';
- html+='<label>Period <select id="spbMonth" aria-label="Spending chart period"><option value="all"'+(summary.period==='all'?' selected':'')+'>'+(spendingView==='projected'?'Entire Dashboard period':'All recorded dates')+'</option>';
- for(const m of summary.months){
-  const [year,month]=m.split('-').map(Number);
-  const title=new Date(Date.UTC(year,month-1,1)).toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
-  html+='<option value="'+esc(m)+'"'+(summary.period===m?' selected':'')+'>'+esc(title)+'</option>';
- }
- html+='</select></label></div></div>';
- if(summary.total<=0)html+='<p class="spb-empty">No '+esc(label.toLowerCase())+' found for this period.</p>';
+ const summary=spendingSummary(budget,spendingView);
+ const label=spendingView==='recorded'?'This month · recorded spending':'Upcoming 30 days · saved payments';
+ let html='<section id="spendingBreakdown" class="spb-panel" aria-label="Spending breakdown"><div class="spb-head"><div><h3>Where your money goes</h3><p>Current spending categories, with an optional look ahead to scheduled payments.</p></div><div class="spb-controls">';
+ html+='<label>Show <select id="spbMode" aria-label="Spending chart type"><option value="recorded"'+(spendingView==='recorded'?' selected':'')+'>This month · recorded</option><option value="projected"'+(spendingView==='projected'?' selected':'')+'>Next 30 days · scheduled</option></select></label></div></div>';
+ if(summary.total<=0)html+='<p class="spb-empty">No '+esc(label.toLowerCase())+' found. Entries appear automatically as you add or approve them.</p>';
  else{
   html+='<div class="spb-summary"><span>'+esc(label)+' · '+summary.entries+' '+(summary.entries===1?'entry':'entries')+'</span><strong>'+money(summary.total/100)+'</strong></div>';
   html+='<div class="spb-grid"><div class="spb-visual">'+spendingPieSvg(summary.categories,summary.total)+'</div><div class="spb-legend">';
@@ -1385,21 +1460,18 @@ function renderSpendingBreakdown(budget){
   html+='</div></div>';
  }
  html+='<p class="spb-note">'+(spendingView==='projected'
- ?'Projected cash outflows match the dated Dashboard spending: bills, required debt payments, recorded charges and the full grocery reserve. Credit-card payments are money applied to existing balances, not new shopping. Grocery purchases entered separately may overlap the reserved grocery amount. Gas and Christmas appear only once an estimate is entered.'
- :'Recorded transactions include charges you entered and payments automatically recorded as paid. Previously entered charges without a category appear as Uncategorized. This view excludes future unpaid bills and planned grocery reserves.')+'</p></section>';
+ ?'Upcoming payments show unpaid bills and debt minimums with saved due dates during the next 30 days. They do not include undated bills, past-due records, or unrecorded spending; they are not a verified bank balance.'
+ :'This view includes expenses and debt payments recorded so far this calendar month. Bank imports count only after you approve them. Previous months are hidden from the Dashboard but remain available in Transactions.')+'</p></section>';
  return html;
 }
 function bindSpendingBreakdown(){
- const root=document.getElementById('spendingBreakdown');if(!root)return;
- for(const id of ['spbMode','spbMonth']){
-  root.querySelector('#'+id).addEventListener('change',event=>{
-   if(id==='spbMode'){spendingView=event.target.value==='recorded'?'recorded':'projected';spendingMonth='all';}
-   else spendingMonth=event.target.value;
-   root.outerHTML=renderSpendingBreakdown(state);bindSpendingBreakdown();
-  });
- }
+ const mode=document.getElementById('spbMode');if(!mode)return;
+ mode.addEventListener('change',event=>{
+  spendingView=event.target.value==='projected'?'projected':'recorded';
+  const root=document.getElementById('spendingBreakdown');
+  if(root){root.outerHTML=renderSpendingBreakdown(state);bindSpendingBreakdown();}
+ });
 }
-
 
 /* Bank approval inbox — entirely separate from the spending ledger until approved.
    No Plaid credentials, account identifiers or raw bank files are persisted. */
@@ -1698,7 +1770,7 @@ function render(){const confirm=$('#confirmation');confirm.innerHTML=pendingActi
  $('#stats').innerHTML=['Dashboard','Forecast','Debt Payoff'].includes(tab)?'':cards.map(([name,value])=>`<div class="card"><small>${esc(name)}</small><strong class="${value<0?'bad':''}">${money(value)}</strong>${name.startsWith('Lowest projected household cash')?'<small>Lowest estimated amount after dated payments; not a verified bank balance. Groceries, gas and undated bills may be missing.</small>':''}</div>`).join('');
  $('#tabs').innerHTML=tabs.map(t=>`<button data-tab="${esc(t)}" class="${t===tab?'active':''}">${esc(t)}</button>`).join('');
  let html=`<h2>${esc(tab)}</h2>`;
- if(tab==='Dashboard'){html+=renderSpendingBreakdown(state)+window.DecemberForecast.dashboard(state)}
+ if(tab==='Dashboard'){html+=renderCurrentDashboard(state)+renderSpendingBreakdown(state)}
 if(tab==='Forecast'){html+=window.ForecastStudio.render(state)}
 if(tab==='Paychecks'){html+='<p class="hint">Add or edit paychecks here. To model the next three months without changing saved income, open Forecast.</p>';html+=editingPanel();html+=paycheckForm();if(paycheckNotice)html+=`<div class="notice ${paycheckNotice.error?'error':''}" role="status" aria-live="polite">${esc(paycheckNotice.text)}</div>`;html+='<p class="hint">A confirmation appears under the form after adding. Your paychecks are saved to the private household database and can be shared with authorized members.</p>';const all=[...state.paychecks].sort((a,b)=>String(a?.date||'').localeCompare(String(b?.date||'')));html+=all.map(p=>row(p.member,`${pretty(p.date)} · ${esc(p.frequency||'One-time')}${p.parent?' · Generated':''}`,p.amount,`<button class="compact" data-edit-paycheck="${esc(p.id)}">Edit</button><button class="compact danger-btn" data-remove-pay="${esc(p.id)}">Remove</button>`)).join('')||'<div class="empty">No paychecks yet.</div>'}
 if(tab==='Bills'){html+='<p class="muted">Choose Every 3 months for quarterly bills like trash. Enter the next actual due date; the bill will repeat three months later. Bills without dates cannot be scheduled accurately. Imported Credit Cards budget lines are reference-only, not second debt minimums. <strong>Sorted by due date, earliest first; undated bills last.</strong></p>';html+=editingPanel();html+=frm('bill',field('Bill name','name','text','placeholder="Rent, electricity, internet..."')+field('Amount ($)','amount','number','min="0.01" step="0.01"')+field('Due date','date','date')+select('Repeat','frequency',billFreqOptions())+categoryField('Spending category'),'Add bill');html+=sortByDueDate(state.bills,'date').map(b=>row(b.name,`${b.date?pretty(b.date):'<span class="warn">Due date needed</span>'} · ${b.paid?'<span class="ok">Paid</span>':'Unpaid'} · ${esc(b.frequency||'One-time')}${b.budgetOnly?' · Budget allocation, not a second debt payment':''}`,b.amount,`${inlineCategoryPicker(b,'bill')}<button class="compact" data-edit-bill="${esc(b.id)}">Edit bill</button>${b.budgetOnly?'<span class="pill">Reference only</span>':`<label class="inline-label"><input type="checkbox" data-paid-bill="${esc(b.id)}" ${b.paid?'checked':''}>Paid</label>${assignControl(b)}`}<button class="compact danger-btn" data-remove-bill="${esc(b.id)}">Remove</button>`)).join('')||'<div class="empty">No bills yet.</div>'}
@@ -1707,7 +1779,7 @@ if(tab==='Debt Payoff'){html+=window.DebtPlanner.render(state)}
 if(tab==='Transactions'){html+='<p class="hint">Choose a category for each charge so the spending pie chart can group restaurant meals, groceries, shopping and more. Older charges start as Uncategorized until you label them.</p>';html+=frm('expense',field('Expense description','name')+field('Amount ($)','amount','number','min="0.01" step="0.01"')+field('Transaction date','date','date')+categoryField('Spending category'),'Add expense');html+=[...state.transactions].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(x=>row(x.name,`${pretty(x.date)} · ${esc(x.kind)}`,x.amount,`${inlineCategoryPicker(x,'transaction')}<button class="compact danger-btn" data-remove-transaction="${esc(x.id)}">Remove</button>`)).join('')||'<div class="empty">No transactions recorded.</div>'}
 if(tab==='Bank Review'){html+=bankReviewHtml()}
 if(tab==='Settings'){html+='<p class="muted">Customize members and your starting available cash. These settings affect the combined household plan.</p>';html+=frm('opening',`<label class="field">Starting household cash ($)<input type="number" name="opening" min="0" step="0.01" value="${num(state.opening)}" required></label>`,'Save cash balance');html+=frm('member',field('New household member','name','text','maxlength="60"'),'Add household member');html+='<h3>Household members</h3>'+state.people.map(p=>row(p,'Available for paycheck assignment',0,`<button class="compact danger-btn" data-remove-member="${esc(p)}">Remove</button>`)).join('');html+='<h3>Website access</h3><p class="hint">Only approved signed-in people can access this household budget. Generate a one-time invitation code for another household member.</p><div class="bar"><button type="button" id="createInvite">Create 7-day invite</button></div><p class="hint">Invitation codes are sensitive. Share privately with the intended person; each code works once.</p><div id="inviteResult"></div>'}
-$('#view').innerHTML=html;if(tab==='Debt Payoff')window.DebtPlanner.bind(state);if(tab==='Dashboard'){window.DecemberForecast.bind(state,weekly=>{const amount=num(weekly);if(state.groceryWeekly!==amount){state.groceryWeekly=amount;save();}});bindSpendingBreakdown();}if(tab==='Forecast')window.ForecastStudio.bind(state,render)}
+$('#view').innerHTML=html;if(tab==='Debt Payoff')window.DebtPlanner.bind(state);if(tab==='Dashboard')bindSpendingBreakdown();if(tab==='Forecast')window.ForecastStudio.bind(state,render)}
 function pay(entry,kind,checked){if(Boolean(entry.paid)===checked)return false;const amount=num(kind==='minimum'?entry.minimum:entry.amount);const debt=kind==='minimum'?entry:kind==='extra'?state.debts.find(d=>d.id===entry.debt):null;if(checked){if(debt&&debt.balance<amount){message('Payment exceeds the remaining debt balance.',true);return false}if(debt)debt.balance=num(debt.balance-amount);entry.paid=true;state.transactions.unshift({id:makeId(),source:entry.id,name:kind==='bill'?entry.name:(debt?.name||'Debt')+' payment',amount,date:today(),kind:kind==='bill'?'expense':'debt',category:kind==='bill'?categoryOfBill(entry):(debt?.type==='Credit Card'?'Credit Card Payments':'Other Debt Payments')})}else{const tx=state.transactions.find(t=>t.source===entry.id);if(tx){if(debt)debt.balance=num(debt.balance+tx.amount);state.transactions=state.transactions.filter(t=>t.id!==tx.id)}entry.paid=false}return true}
 function submit(e){const form=e.target.closest('form[data-kind]');if(!form)return;e.preventDefault();const kind=form.dataset.kind,v=Object.fromEntries(new FormData(form).entries()),amount=kind==='paycheck'||kind==='edit-paycheck'?parsePayAmount(v.amount):Number(v.amount);
  if(kind==='paycheck'||kind==='edit-paycheck'){
