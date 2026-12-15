@@ -379,6 +379,13 @@
 @media(max-width:650px){.live-dash-due{grid-template-columns:85px minmax(0,1fr) auto;gap:7px}.live-dash-due-tag{grid-column:2/4;justify-self:start}.live-dash-panel{padding:13px}}
 @media(max-width:420px){.live-dash-metrics{grid-template-columns:1fr 1fr;gap:8px}.live-dash-metric{padding:11px}.live-dash-metric strong{font-size:19px}.live-dash-metric small{font-size:11px}}
 
+
+#rollingDashboard{display:grid;gap:14px;margin-top:18px}
+#rollingDashboard .dec-stats{margin:0}
+#rollingDashboard .wk-section{margin:6px 0}
+.roll-actions{display:flex;justify-content:flex-start;margin-top:12px}
+@media(max-width:850px){#rollingDashboard .dec-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:430px){#rollingDashboard .dec-stat{padding:11px}#rollingDashboard .dec-stat strong{font-size:19px}}
 </style></head><body>
 <div id="authScreen" class="auth-wrap"><div class="auth-card"><h1>Household Budget</h1><h2>Private access</h2><p id="authNote" class="auth-note">Sign in to see your private budget. The website does not publish card balances or transactions.</p>
 <div id="loginFields"><form id="authForm" novalidate><label class="field">Email<input id="loginEmail" type="email" autocomplete="email" required></label><label class="field">Password<input id="loginPassword" type="password" autocomplete="current-password" minlength="12" required></label><button id="signin" class="primary" type="button">Sign in</button><button id="signup" type="button">Create household login</button></form></div>
@@ -1382,32 +1389,212 @@ function dashboardCurrent(budget){
  const total=items=>items.reduce((sum,item)=>sum+num(item.amount),0);
  return {start,end,recorded,income,upcoming,actualOut:total(recorded),paychecks:total(income),plannedOut:total(upcoming),pending:(budget.bankInbox||[]).length};
 }
-function renderCurrentDashboard(budget){
- const snap=dashboardCurrent(budget);
- const thisMonth=new Date(+snap.start.slice(0,4),+snap.start.slice(5,7)-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
- let html='<section class="live-dashboard" aria-label="Current budget overview"><div class="live-dash-head"><div><h3>Current household overview</h3><p>Today is '+esc(pretty(snap.start))+'. Only current-month activity and saved upcoming due dates appear here.</p></div><span class="live-date-label">Updates automatically each day</span></div>';
- const stats=[
-  {label:'Recorded spending · '+thisMonth,value:money(snap.actualOut),description:'Saved expenses and debt payments this month',color:'expense'},
-  {label:'Paychecks entered · '+thisMonth,value:money(snap.paychecks),description:'Only income dates already recorded',color:'income'},
-  {label:'Saved payments · next 30 days',value:money(snap.plannedOut),description:snap.upcoming.length+' unpaid bills or debt payments with dates',color:'planned'},
-  {label:'Bank purchases awaiting approval',value:String(snap.pending),description:'Not counted until you approve each charge',color:'queue'},
- ];
- html+='<div class="live-dash-metrics">'+stats.map(s=>'<div class="live-dash-metric live-'+s.color+'"><small>'+esc(s.label)+'</small><strong>'+esc(s.value)+'</strong><span>'+esc(s.description)+'</span></div>').join('')+'</div>';
- html+='<div class="live-dash-panel"><div class="live-dash-subhead"><div><h3>Upcoming saved payments</h3><p>'+esc(pretty(snap.start))+' to '+esc(pretty(snap.end))+' · only unpaid entries with valid upcoming due dates</p></div><button type="button" class="compact" data-tab="Bills">Open Bills</button></div>';
- if(!snap.upcoming.length)html+='<p class="live-dash-empty">No dated bills or debt payments are scheduled in the next 30 days. Check Bills and Debt & Credit if you need to update their due dates.</p>';
- else{
-  html+='<div class="live-dash-due-list">';
-  for(const item of snap.upcoming.slice(0,12)){
-   const soon=item.date<=addDays(snap.start,7);
-   html+='<div class="live-dash-due"><time>'+esc(pretty(item.date))+'</time><div class="live-dash-due-name"><strong>'+esc(item.name)+'</strong><small>'+esc(item.kind)+'</small></div><b>'+money(item.amount)+'</b><span class="live-dash-due-tag '+(soon?'live-due-soon':'live-due-planned')+'">'+(soon?'Due soon':'Scheduled')+'</span></div>';
+
+/* Original Dashboard visual layout, now driven by a rolling six-week period.
+   This is a read-only projection; historical records remain on their tabs. */
+const rollUi={buffer:500,gasWeekly:0,opening:null,other:0,otherDate:'',controlsOpen:false};
+const rollCents=n=>Math.round((Number(n)||0)*100);
+const rollMoney=n=>money(n/100);
+const rollShortDate=d=>new Date(Date.parse(d+'T00:00:00Z')).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
+const rollWeekStart=d=>{
+ const weekday=new Date(Date.parse(d+'T00:00:00Z')).getUTCDay();
+ return addDays(d,-((weekday+6)%7));
+};
+function rollingOccurrences(entry,from,to){
+ return validDate(entry.date)?window.ForecastStudio.dates(entry,from,to):[];
+}
+function rollingEstimatedOpening(budget,start){
+ if(rollUi.opening!==null)return rollCents(rollUi.opening);
+ const startDates=[...(budget.paychecks||[]),...(budget.transactions||[])].map(x=>x.date).filter(validDate);
+ const first=startDates.length?startDates.sort()[0]:start,previous=addDays(start,-1);
+ let result=rollCents(budget.opening);
+ if(first>previous)return result;
+ const parents=(budget.paychecks||[]).filter(p=>!p.parent),children=(budget.paychecks||[]).filter(p=>p.parent);
+ for(const p of parents){
+  for(const date of rollingOccurrences(p,first,previous)){
+   const override=children.find(c=>c.parent===p.id&&c.date===date);
+   result+=rollCents((override||p).amount);
   }
-  html+='</div>';
-  if(snap.upcoming.length>12)html+='<p class="live-dash-more">+'+(snap.upcoming.length-12)+' more dated payments are included in the total. Check Bills and Debt & Credit for the complete list.</p>';
  }
- html+='<p class="live-dash-footnote">Old forecast dates and previous months are not displayed here. Earlier records are preserved in their original tabs. Amounts are based on saved entries, not a verified live bank balance; recurring bills without updated future dates may not appear.</p></div></section>';
+ for(const p of children){
+  const root=parents.find(x=>x.id===p.parent);
+  if(validDate(p.date)&&p.date>=first&&p.date<=previous&&(!root||!rollingOccurrences(root,first,previous).includes(p.date)))result+=rollCents(p.amount);
+ }
+ for(const t of budget.transactions||[]){
+  if(validDate(t.date)&&t.date<start&&['expense','debt'].includes(t.kind))result-=Math.abs(rollCents(t.amount));
+ }
+ return result;
+}
+function rollingPlan(budget){
+ const start=rollWeekStart(today()),end=addDays(start,41),weeks=[];
+ const events=[],warnings=[],recorded=budget.transactions||[];
+ const addEvent=(date,kind,title,amount,source)=>{if(validDate(date)&&date>=start&&date<=end&&amount)events.push({date,kind,title,amount,source});};
+ const expand=(rows,kind)=>{
+  const parents=(rows||[]).filter(x=>!x.parent),children=(rows||[]).filter(x=>x.parent);
+  const skip=b=>kind==='bill'&&(b.budgetOnly||String(b.name||'').trim().toLowerCase()==='house');
+  for(const parent of parents){
+   if(skip(parent))continue;
+   if(!validDate(parent.date)){if(kind==='bill'&&Number(parent.amount)>0)warnings.push(String(parent.name||'Bill')+' has no due date and is not projected.');continue}
+   const dates=rollingOccurrences(parent,start,end);
+   for(const date of dates){
+    const child=children.find(c=>c.parent===parent.id&&c.date===date),item=child||parent;
+    if(item.paid&&date===item.date||parent.paid&&date===parent.date)continue;
+    const value=Math.max(0,rollCents(item.amount));
+    addEvent(date,kind,String(item.name||item.member||parent.name||parent.member||'Entry'),kind==='income'?value:-value,child?.id||parent.id);
+   }
+  }
+  for(const child of children){
+   if(skip(child)||!validDate(child.date))continue;
+   const parent=parents.find(p=>p.id===child.parent);
+   if(parent&&skip(parent))continue;
+   if(parent&&rollingOccurrences(parent,start,end).includes(child.date))continue;
+   if(child.paid)continue;
+   const amount=Math.max(0,rollCents(child.amount));
+   addEvent(child.date,kind,String(child.name||child.member||'Adjusted item'),kind==='income'?amount:-amount,child.id);
+  }
+ };
+ expand(budget.paychecks,'income');
+ expand(budget.bills,'bill');
+ for(const debt of budget.debts||[]){
+  if(!(Number(debt.balance)>0)||!(Number(debt.minimum)>0))continue;
+  let anchor=debt.due;
+  if(!validDate(anchor)&&Number(debt.dueDay)>=1&&Number(debt.dueDay)<=31){
+   anchor=start.slice(0,7)+'-'+String(Math.min(Number(debt.dueDay),28)).padStart(2,'0');
+   warnings.push(String(debt.name||'Account')+' has only a day of month; payment dates are estimates.');
+  }
+  if(!validDate(anchor)){warnings.push(String(debt.name||'Account')+' has no valid due date. Its minimum is not projected.');continue}
+  const isCard=String(debt.type||'').toLowerCase()==='credit card';
+  for(const date of rollingOccurrences({date:anchor,frequency:'Monthly'},start,end)){
+   if(debt.paid&&date===debt.due)continue;
+   addEvent(date,isCard?'minimum':'minimum-other',String(debt.name||'Account')+' minimum',-Math.max(0,rollCents(debt.minimum)),debt.id);
+  }
+ }
+ for(const x of budget.extras||[]){
+  if(x.paid)continue;
+  const paycheck=(budget.paychecks||[]).find(p=>p.id===x.pay),date=validDate(x.date)?x.date:paycheck?.date;
+  const debt=(budget.debts||[]).find(d=>d.id===x.debt);
+  addEvent(date,'extra',String(debt?.name||'Debt')+' extra payment',-Math.max(0,rollCents(x.amount)),x.id);
+ }
+ for(const t of recorded){
+  if(!['expense','debt'].includes(t.kind))continue;
+  addEvent(t.date,'transaction',String(t.name||'Recorded charge'),-Math.abs(rollCents(t.amount)),t.id);
+ }
+ // A bill/debt explicitly recorded as paid should not be deducted twice.
+ for(let i=events.length-1;i>=0;i--){
+  const e=events[i];
+  if(!['bill','minimum','minimum-other','extra'].includes(e.kind)||!e.source)continue;
+  const paid=recorded.some(t=>t.source===e.source&&validDate(t.date)&&Math.abs(Date.parse(t.date+'T00:00:00Z')-Date.parse(e.date+'T00:00:00Z'))<=5*86400000&&Math.abs(rollCents(t.amount)+e.amount)<=1);
+  if(paid)events.splice(i,1);
+ }
+ const weeklyGrocery=Math.max(0,rollCents(budget.groceryWeekly));
+ const gas=Math.max(0,rollCents(rollUi.gasWeekly));
+ let starting=rollingEstimatedOpening(budget,start);
+ for(let w=0;w<6;w++){
+  const from=addDays(start,7*w),to=addDays(from,6);
+  const actualGroceries=-events.filter(e=>e.kind==='transaction'&&e.date>=from&&e.date<=to&&recorded.some(t=>t.id===e.source&&t.category==='Groceries')).reduce((sum,e)=>sum+e.amount,0);
+  const reserve=Math.max(0,weeklyGrocery-actualGroceries);
+  addEvent(from,'grocery','Remaining groceries reserved (after recorded groceries)',-reserve);
+  if(gas)addEvent(from,'gas','Weekly gas spending estimate',-gas);
+  weeks.push({start:from,end:to,actualGroceries});
+ }
+ if(rollUi.other>0){
+  const day=validDate(rollUi.otherDate)?rollUi.otherDate:today();
+  if(day>=start&&day<=end)addEvent(day,'reserve','Other spending (what-if)',-Math.max(0,rollCents(rollUi.other)));
+ }
+ events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount||a.title.localeCompare(b.title));
+ let running=starting;const days=[];
+ for(let d=start;d<=end;d=addDays(d,1)){
+  for(const e of events)if(e.date===d)running+=e.amount;
+  days.push({date:d,balance:running});
+ }
+ const byDate=new Map(days.map(x=>[x.date,x.balance]));
+ for(const w of weeks){
+  w.open=w.start===start?starting:byDate.get(addDays(w.start,-1));
+  w.close=byDate.get(w.end);
+  w.events=events.filter(e=>e.date>=w.start&&e.date<=w.end);
+  const by=kind=>-w.events.filter(e=>e.kind===kind).reduce((sum,e)=>sum+Math.min(0,e.amount),0);
+  w.income=w.events.filter(e=>e.amount>0).reduce((sum,e)=>sum+e.amount,0);
+  w.categories={bills:by('bill'),cards:by('minimum'),otherDebt:by('minimum-other')+by('extra'),groceries:by('grocery'),gas:by('gas'),christmas:0,other:by('reserve')+by('transaction')};
+  w.out=Object.values(w.categories).reduce((sum,amount)=>sum+amount,0);
+  const obs=days.filter(d=>d.date>=w.start&&d.date<=w.end);
+  const lowest=obs.reduce((best,x)=>x.balance<best.balance?x:best,{date:w.start,balance:w.open});
+  w.low=lowest.balance;w.lowDate=lowest.date;
+  const firstNegative=obs.find(d=>d.balance<0);
+  w.shortfallDate=w.low<0?(w.open<0?w.start:firstNegative?.date||w.start):null;
+  w.nextIncome=w.shortfallDate?events.find(e=>e.kind==='income'&&e.date>w.shortfallDate):null;
+  w.mode=weeklyGrocery===0?'Not set':w.low<rollCents(rollUi.buffer)+weeklyGrocery*1.5?'Light':'Regular';
+  w.suggested=Math.round(weeklyGrocery*(w.mode==='Light'?.6:1));
+  if(w.open+w.income-w.out!==w.close)warnings.push('Weekly totals did not reconcile for '+w.start+'.');
+ }
+ return {start,end,weeks,warnings,events,opening:starting,estimated:rollUi.opening===null,weeklyGrocery,gas};
+}
+function renderRestoredDashboard(budget){
+ const f=rollingPlan(budget),first=f.weeks[0],last=f.weeks[f.weeks.length-1];
+ const label=d=>rollShortDate(d),cell=(title,value,css='')=>'<div class="dec-stat"><small>'+esc(title)+'</small><strong class="'+css+'">'+rollMoney(value)+'</strong></div>';
+ let html='<section id="rollingDashboard"><div class="dec-lede"><strong>Weekly cash flow · '+esc(pretty(f.start))+' – '+esc(pretty(f.end))+'</strong><p class="hint">Your original weekly Dashboard layout, using current and upcoming weeks instead of old November–December projections.</p></div>';
+ html+='<div class="dec-stats">'+cell('Starting cash · estimate',f.opening,f.opening<0?'dec-red':'')+cell('End of this week',first.close,first.close<0?'dec-red':'dec-green')+cell('Six-week projected cash',last.close,last.close<0?'dec-red':'dec-green')+cell('Weekly groceries',f.weeklyGrocery)+'</div>';
+ html+='<div class="wk-warning"><strong>Cash-flow estimates — not a verified bank balance</strong><p>'+(f.estimated?'Starting cash is estimated from your saved opening amount, recorded paychecks, and transactions before the first displayed week.':'Starting cash uses the amount you entered in the planning controls.')+' Older dated activity is hidden from the cards. Unrecorded spending, late or undated bills, and bank activity awaiting approval can change the outcome.</p></div>';
+ html+='<details id="rollPlanDetails" class="wk-plan-details"'+(rollUi.controlsOpen?' open':'')+'><summary><strong>Cash, gas & groceries — edit estimates</strong><span>Adjust your weekly cash-flow plan</span></summary>';
+ html+='<div class="dec-inputs"><label class="field">Cash available at start of '+esc(label(f.start))+' ($)<input id="rollOpening" type="number" step="0.01" value="'+(rollUi.opening===null?(f.opening/100).toFixed(2):Number(rollUi.opening).toFixed(2))+'"></label><label class="field">Weekly groceries ($) · saved in your budget<input id="rollGroceries" type="number" min="0" max="5000" step="5" value="'+(f.weeklyGrocery/100)+'"></label>';
+ html+='<label class="field">Weekly gas ($) · estimate<input id="rollGas" type="number" min="0" step="5" value="'+rollUi.gasWeekly+'"></label><label class="field">Minimum cash cushion ($)<input id="rollBuffer" type="number" min="0" step="50" value="'+rollUi.buffer+'"></label>';
+ html+='<label class="field">Other upcoming spending ($)<input id="rollOther" type="number" min="0" step="5" value="'+rollUi.other+'"></label><label class="field">Other spending date<input id="rollOtherDate" type="date" min="'+f.start+'" max="'+f.end+'" value="'+esc(rollUi.otherDate||today())+'"></label></div>';
+ html+='<div class="roll-actions"><button type="button" id="rollResetOpening" class="compact">Use estimated starting cash</button></div><p class="hint">These are planning estimates only. Gas and other spending are excluded until entered. Weekly groceries save to your household budget; other inputs do not modify bills or transactions.</p></details>';
+ html+='<section class="wk-section"><div class="wk-head"><div><h3>Week-by-week money in & money out</h3><p class="hint">Each week carries its ending cash into the next, with your original color-coded warnings and payment details.</p></div><button type="button" id="rollChangePlan" class="compact">Edit spending estimates</button></div>';
+ const riskWeeks=f.weeks.filter(w=>w.low<0);
+ if(riskWeeks.length){
+  html+='<div class="wk-overview" role="alert"><strong>⚠ '+riskWeeks.length+' week'+(riskWeeks.length===1?'':'s')+' with projected cash below $0</strong><p>A positive ending cash amount does not guarantee every bill can be covered when due.</p><div class="wk-risk-links">';
+  for(const w of riskWeeks)html+='<a href="#roll-week-'+esc(w.start)+'">'+esc(label(w.start))+'–'+esc(label(w.end))+': '+rollMoney(-w.low)+' needed by '+esc(label(w.lowDate))+'</a>';
+  html+='</div></div>';
+ }
+ html+='<div class="wk-legend"><span class="wk-key wk-key-safe">● Covered</span><span class="wk-key wk-key-tight">● Low cash cushion</span><span class="wk-key wk-key-risk">● Cash shortfall</span></div>';
+ for(const w of f.weeks){
+  const status=w.low<0?'risk':w.low<rollCents(rollUi.buffer)?'tight':'safe';
+  const statusLabel=status==='risk'?'Cash shortfall':status==='tight'?'Low cash cushion':'Bills covered';
+  const mode=w.mode==='Light'?'dec-light':'dec-regular',net=w.income-w.out,c=w.categories;
+  html+='<article id="roll-week-'+esc(w.start)+'" class="wk-card wk-'+status+'"><div class="wk-top"><div><strong class="wk-dates">'+esc(label(w.start))+' – '+esc(label(w.end))+'</strong><small>Week ending '+esc(label(w.end))+'</small></div><div class="wk-top-right"><span class="wk-status wk-status-'+status+'">● '+statusLabel+'</span><span class="dec-grocery '+mode+'">'+(w.mode==='Not set'?'No groceries budget':esc(w.mode)+' trip suggested')+'</span></div></div>';
+  if(status==='risk'){
+   html+='<div class="wk-cash-alert wk-cash-alert-risk"><strong>⚠ '+rollMoney(-w.low)+' additional cash needed by '+esc(label(w.lowDate))+'</strong><p>Projected cash first falls below $0 on '+esc(label(w.shortfallDate))+'. Lowest balance: '+rollMoney(w.low)+'.';
+   if(w.nextIncome)html+=' Next scheduled paycheck: '+esc(label(w.nextIncome.date))+' ('+rollMoney(w.nextIncome.amount)+').';
+   else html+=' No later paycheck is recorded for this displayed period.';
+   html+='</p></div>';
+  }else if(status==='tight'){
+   html+='<div class="wk-cash-alert wk-cash-alert-tight"><strong>Low cash cushion</strong><p>Projected cash falls to '+rollMoney(w.low)+' on '+esc(label(w.lowDate))+', below your '+money(rollUi.buffer)+' cushion.</p></div>';
+  }
+  html+='<div class="wk-figures"><div><small>Starting</small><b>'+rollMoney(w.open)+'</b></div><div class="wk-in"><small>Money in</small><b>+'+rollMoney(w.income)+'</b></div><div class="wk-out"><small>Money out</small><b>−'+rollMoney(w.out)+'</b></div><div class="wk-ending"><small>Ending cash</small><b>'+rollMoney(w.close)+'</b></div></div>';
+  html+='<div class="wk-categories"><span>Bills <b>'+rollMoney(c.bills)+'</b></span><span>Credit cards <b>'+rollMoney(c.cards)+'</b></span><span>Other debts <b>'+rollMoney(c.otherDebt)+'</b></span><span>Groceries reserved <b>'+rollMoney(c.groceries)+'</b></span><span>Gas '+(f.gas?'<b>'+rollMoney(c.gas)+'</b>':'<span class="wk-tbd">TBD — not deducted</span>')+'</span><span>Other <b>'+rollMoney(c.other)+'</b></span></div>';
+  html+='<div class="wk-bottom"><span>Net this week <b class="'+(net<0?'dec-red':'dec-green')+'">'+(net<0?'−':'+')+rollMoney(Math.abs(net))+'</b></span><span>Lowest cash <b class="'+(w.low<0?'dec-red':status==='tight'?'wk-yellow':'')+'">'+rollMoney(w.low)+'</b> <small>('+esc(label(w.lowDate))+')</small></span></div>';
+  html+='<details class="wk-detail"><summary>See individual payments and paychecks ('+w.events.length+')</summary>';
+  if(w.events.length){for(const e of w.events)html+='<div class="wk-transaction"><time>'+esc(label(e.date))+'</time><span>'+esc(e.title)+'</span><b class="'+(e.amount>=0?'dec-green':'dec-red')+'">'+(e.amount>=0?'+':'−')+rollMoney(Math.abs(e.amount))+'</b></div>';}
+  else html+='<p class="hint">No dated activity this week.</p>';
+  html+='</details></article>';
+ }
+ html+='<p class="hint">Your full grocery budget is included after accounting for recorded grocery purchases. Credit-card minimums are payments toward debt, not new purchases. House is excluded, as in your previous Dashboard. Only saved or recurring upcoming dates are displayed.</p></section>';
+ if(f.warnings.length)html+='<details class="dec-warnings"><summary>Dates and assumptions to verify ('+f.warnings.length+')</summary><ul>'+f.warnings.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>';
+ html+='</section>';
  return html;
 }
-
+function bindRestoredDashboard(){
+ const root=document.getElementById('rollingDashboard');if(!root)return;
+ const control=root.querySelector('#rollPlanDetails');
+ root.querySelector('#rollChangePlan')?.addEventListener('click',()=>{control.open=true;rollUi.controlsOpen=true;control.scrollIntoView({block:'nearest',behavior:'smooth'});});
+ control.addEventListener('toggle',()=>{rollUi.controlsOpen=control.open;});
+ const get=id=>root.querySelector('#'+id);
+ for(const id of ['rollOpening','rollGroceries','rollGas','rollBuffer','rollOther','rollOtherDate']){
+  get(id)?.addEventListener('change',()=>{
+   const amount=field=>Math.max(0,Number(get(field).value)||0);
+   rollUi.opening=Number.isFinite(Number(get('rollOpening').value))?Number(get('rollOpening').value):null;
+   rollUi.gasWeekly=Math.min(10000,amount('rollGas'));
+   rollUi.buffer=Math.min(50000,amount('rollBuffer'));
+   rollUi.other=Math.min(100000,amount('rollOther'));
+   rollUi.otherDate=get('rollOtherDate').value;
+   rollUi.controlsOpen=true;
+   const groceries=Math.min(5000,amount('rollGroceries'));
+   if(num(state.groceryWeekly)!==num(groceries)){state.groceryWeekly=num(groceries);save();}
+   const markup=renderRestoredDashboard(state);root.outerHTML=markup;bindRestoredDashboard();
+  });
+ }
+ get('rollResetOpening')?.addEventListener('click',()=>{rollUi.opening=null;rollUi.controlsOpen=true;root.outerHTML=renderRestoredDashboard(state);bindRestoredDashboard();});
+}
 function spendingRows(budget,view){
  if(view==='recorded'){
   return dashboardRecorded(budget).map(t=>({
@@ -1770,7 +1957,7 @@ function render(){const confirm=$('#confirmation');confirm.innerHTML=pendingActi
  $('#stats').innerHTML=['Dashboard','Forecast','Debt Payoff'].includes(tab)?'':cards.map(([name,value])=>`<div class="card"><small>${esc(name)}</small><strong class="${value<0?'bad':''}">${money(value)}</strong>${name.startsWith('Lowest projected household cash')?'<small>Lowest estimated amount after dated payments; not a verified bank balance. Groceries, gas and undated bills may be missing.</small>':''}</div>`).join('');
  $('#tabs').innerHTML=tabs.map(t=>`<button data-tab="${esc(t)}" class="${t===tab?'active':''}">${esc(t)}</button>`).join('');
  let html=`<h2>${esc(tab)}</h2>`;
- if(tab==='Dashboard'){html+=renderCurrentDashboard(state)+renderSpendingBreakdown(state)}
+ if(tab==='Dashboard'){html+=renderSpendingBreakdown(state)+renderRestoredDashboard(state)}
 if(tab==='Forecast'){html+=window.ForecastStudio.render(state)}
 if(tab==='Paychecks'){html+='<p class="hint">Add or edit paychecks here. To model the next three months without changing saved income, open Forecast.</p>';html+=editingPanel();html+=paycheckForm();if(paycheckNotice)html+=`<div class="notice ${paycheckNotice.error?'error':''}" role="status" aria-live="polite">${esc(paycheckNotice.text)}</div>`;html+='<p class="hint">A confirmation appears under the form after adding. Your paychecks are saved to the private household database and can be shared with authorized members.</p>';const all=[...state.paychecks].sort((a,b)=>String(a?.date||'').localeCompare(String(b?.date||'')));html+=all.map(p=>row(p.member,`${pretty(p.date)} · ${esc(p.frequency||'One-time')}${p.parent?' · Generated':''}`,p.amount,`<button class="compact" data-edit-paycheck="${esc(p.id)}">Edit</button><button class="compact danger-btn" data-remove-pay="${esc(p.id)}">Remove</button>`)).join('')||'<div class="empty">No paychecks yet.</div>'}
 if(tab==='Bills'){html+='<p class="muted">Choose Every 3 months for quarterly bills like trash. Enter the next actual due date; the bill will repeat three months later. Bills without dates cannot be scheduled accurately. Imported Credit Cards budget lines are reference-only, not second debt minimums. <strong>Sorted by due date, earliest first; undated bills last.</strong></p>';html+=editingPanel();html+=frm('bill',field('Bill name','name','text','placeholder="Rent, electricity, internet..."')+field('Amount ($)','amount','number','min="0.01" step="0.01"')+field('Due date','date','date')+select('Repeat','frequency',billFreqOptions())+categoryField('Spending category'),'Add bill');html+=sortByDueDate(state.bills,'date').map(b=>row(b.name,`${b.date?pretty(b.date):'<span class="warn">Due date needed</span>'} · ${b.paid?'<span class="ok">Paid</span>':'Unpaid'} · ${esc(b.frequency||'One-time')}${b.budgetOnly?' · Budget allocation, not a second debt payment':''}`,b.amount,`${inlineCategoryPicker(b,'bill')}<button class="compact" data-edit-bill="${esc(b.id)}">Edit bill</button>${b.budgetOnly?'<span class="pill">Reference only</span>':`<label class="inline-label"><input type="checkbox" data-paid-bill="${esc(b.id)}" ${b.paid?'checked':''}>Paid</label>${assignControl(b)}`}<button class="compact danger-btn" data-remove-bill="${esc(b.id)}">Remove</button>`)).join('')||'<div class="empty">No bills yet.</div>'}
@@ -1779,7 +1966,7 @@ if(tab==='Debt Payoff'){html+=window.DebtPlanner.render(state)}
 if(tab==='Transactions'){html+='<p class="hint">Choose a category for each charge so the spending pie chart can group restaurant meals, groceries, shopping and more. Older charges start as Uncategorized until you label them.</p>';html+=frm('expense',field('Expense description','name')+field('Amount ($)','amount','number','min="0.01" step="0.01"')+field('Transaction date','date','date')+categoryField('Spending category'),'Add expense');html+=[...state.transactions].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(x=>row(x.name,`${pretty(x.date)} · ${esc(x.kind)}`,x.amount,`${inlineCategoryPicker(x,'transaction')}<button class="compact danger-btn" data-remove-transaction="${esc(x.id)}">Remove</button>`)).join('')||'<div class="empty">No transactions recorded.</div>'}
 if(tab==='Bank Review'){html+=bankReviewHtml()}
 if(tab==='Settings'){html+='<p class="muted">Customize members and your starting available cash. These settings affect the combined household plan.</p>';html+=frm('opening',`<label class="field">Starting household cash ($)<input type="number" name="opening" min="0" step="0.01" value="${num(state.opening)}" required></label>`,'Save cash balance');html+=frm('member',field('New household member','name','text','maxlength="60"'),'Add household member');html+='<h3>Household members</h3>'+state.people.map(p=>row(p,'Available for paycheck assignment',0,`<button class="compact danger-btn" data-remove-member="${esc(p)}">Remove</button>`)).join('');html+='<h3>Website access</h3><p class="hint">Only approved signed-in people can access this household budget. Generate a one-time invitation code for another household member.</p><div class="bar"><button type="button" id="createInvite">Create 7-day invite</button></div><p class="hint">Invitation codes are sensitive. Share privately with the intended person; each code works once.</p><div id="inviteResult"></div>'}
-$('#view').innerHTML=html;if(tab==='Debt Payoff')window.DebtPlanner.bind(state);if(tab==='Dashboard')bindSpendingBreakdown();if(tab==='Forecast')window.ForecastStudio.bind(state,render)}
+$('#view').innerHTML=html;if(tab==='Debt Payoff')window.DebtPlanner.bind(state);if(tab==='Dashboard'){bindSpendingBreakdown();bindRestoredDashboard();}if(tab==='Forecast')window.ForecastStudio.bind(state,render)}
 function pay(entry,kind,checked){if(Boolean(entry.paid)===checked)return false;const amount=num(kind==='minimum'?entry.minimum:entry.amount);const debt=kind==='minimum'?entry:kind==='extra'?state.debts.find(d=>d.id===entry.debt):null;if(checked){if(debt&&debt.balance<amount){message('Payment exceeds the remaining debt balance.',true);return false}if(debt)debt.balance=num(debt.balance-amount);entry.paid=true;state.transactions.unshift({id:makeId(),source:entry.id,name:kind==='bill'?entry.name:(debt?.name||'Debt')+' payment',amount,date:today(),kind:kind==='bill'?'expense':'debt',category:kind==='bill'?categoryOfBill(entry):(debt?.type==='Credit Card'?'Credit Card Payments':'Other Debt Payments')})}else{const tx=state.transactions.find(t=>t.source===entry.id);if(tx){if(debt)debt.balance=num(debt.balance+tx.amount);state.transactions=state.transactions.filter(t=>t.id!==tx.id)}entry.paid=false}return true}
 function submit(e){const form=e.target.closest('form[data-kind]');if(!form)return;e.preventDefault();const kind=form.dataset.kind,v=Object.fromEntries(new FormData(form).entries()),amount=kind==='paycheck'||kind==='edit-paycheck'?parsePayAmount(v.amount):Number(v.amount);
  if(kind==='paycheck'||kind==='edit-paycheck'){
