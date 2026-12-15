@@ -1582,7 +1582,7 @@ function bindRestoredDashboard(){
  for(const id of ['rollOpening','rollGroceries','rollGas','rollBuffer','rollOther','rollOtherDate']){
   get(id)?.addEventListener('change',()=>{
    const amount=field=>Math.max(0,Number(get(field).value)||0);
-   rollUi.opening=Number.isFinite(Number(get('rollOpening').value))?Number(get('rollOpening').value):null;
+   if(id==='rollOpening')rollUi.opening=Number.isFinite(Number(get('rollOpening').value))?Number(get('rollOpening').value):null;
    rollUi.gasWeekly=Math.min(10000,amount('rollGas'));
    rollUi.buffer=Math.min(50000,amount('rollBuffer'));
    rollUi.other=Math.min(100000,amount('rollOther'));
