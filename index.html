@@ -1038,7 +1038,7 @@ function recurring(entries,category,from,to,alerts){
   for(const date of occurrences(item,from,to)){
    const alternate=children.find(c=>c.parent===item.id&&c.date===date),entry=alternate||item;
    if((item.paid||entry.paid)&&date===item.date)continue;
-   const value=nonneg(entry.amount);if(value)rows.push({date,category,name:String(entry.name||entry.member||name),amount:category==='income'?value:-value});
+   const value=category==='income'?cents(entry.amount):nonneg(entry.amount);if(value)rows.push({date,category,name:String(entry.name||entry.member||name),amount:category==='income'?value:-value});
   }
  }
  for(const entry of children){
@@ -1048,7 +1048,7 @@ function recurring(entries,category,from,to,alerts){
   if(parent&&skip(parent))continue;
   if(parent&&occurrences(parent,from,to).includes(entry.date))continue;
   if(entry.paid)continue;
-  const value=nonneg(entry.amount);if(value)rows.push({date:entry.date,category,name:String(entry.name||entry.member||'Adjusted entry'),amount:category==='income'?value:-value});
+  const value=category==='income'?cents(entry.amount):nonneg(entry.amount);if(value)rows.push({date:entry.date,category,name:String(entry.name||entry.member||'Adjusted entry'),amount:category==='income'?value:-value});
  }
  return rows;
 }
@@ -1131,14 +1131,14 @@ function model(){
   w.startCash=w.from===from?cents(options.cash):byDate.get(addDays(w.from,-1));
   w.endCash=byDate.get(w.to);
   w.events=details.filter(e=>e.date>=w.from&&e.date<=w.to);
-  w.in=w.events.filter(e=>e.amount>0).reduce((s,e)=>s+e.amount,0);
-  w.out=-w.events.filter(e=>e.amount<0).reduce((s,e)=>s+e.amount,0);
+  w.in=w.events.filter(e=>e.category==='income').reduce((s,e)=>s+e.amount,0);
+  w.out=-w.events.filter(e=>e.category!=='income'&&e.amount<0).reduce((s,e)=>s+e.amount,0);
   const observations=days.filter(d=>d.date>=w.from&&d.date<=w.to);
   w.low=Math.min(w.startCash,...observations.map(d=>d.balance));
   w.lowDate=observations.reduce((best,d)=>d.balance<best.balance?d:best,{date:w.from,balance:w.startCash}).date;
   const firstNegative=observations.find(d=>d.balance<0);
   w.shortfallDate=w.low<0?(w.startCash<0?w.from:firstNegative?.date||w.from):null;
-  const nextIncome=w.shortfallDate?details.find(e=>e.amount>0&&e.date>w.shortfallDate):null;
+  const nextIncome=w.shortfallDate?details.find(e=>e.category==='income'&&e.amount>0&&e.date>w.shortfallDate):null;
   w.nextIncome=nextIncome?{date:nextIncome.date,amount:nextIncome.amount}:null;
   if(w.startCash+w.in-w.out!==w.endCash)throw Error('Forecast week does not reconcile.');
  }
@@ -1146,7 +1146,7 @@ function model(){
  if(!christmas)warn.push('Christmas is TBD and has not been deducted.');
  if(!grocery)warn.push('No grocery allowance entered.');
  warn.push('House is excluded from forecasting. Starting cash should be the available amount before the first forecast date.');
- return {from,to,weeks,days,rows,alerts:[...new Set(warn)],ending:balance,opening:cents(options.cash),totalIncome:rows.filter(r=>r.amount>0).reduce((s,r)=>s+r.amount,0),totalOut:-rows.filter(r=>r.amount<0).reduce((s,r)=>s+r.amount,0)};
+ return {from,to,weeks,days,rows,alerts:[...new Set(warn)],ending:balance,opening:cents(options.cash),totalIncome:rows.filter(r=>r.category==='income').reduce((s,r)=>s+r.amount,0),totalOut:-rows.filter(r=>r.category!=='income'&&r.amount<0).reduce((s,r)=>s+r.amount,0)};
 }
 const field=(label,id,type,value,other='')=>'<label class="fs-field">'+esc(label)+'<input id="'+id+'" type="'+type+'" value="'+esc(value)+'" '+other+'></label>';
 const fmtInput=v=>v===null||v===undefined?'':v;
@@ -1159,7 +1159,7 @@ function rowEditors(items,group,columns){
     const opts=col.values.map(v=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(v)+'</option>').join('');
     return '<td><select data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'">'+opts+'</select></td>';
    }
-   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?'min="0" step="0.01"':'')+' aria-label="'+esc(col.title)+'"></td>';
+   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?(group==='paychecks'&&col.key==='amount'?'step="0.01"':'min="0" step="0.01"'):'')+' aria-label="'+esc(col.title)+'"></td>';
   }).join('');
   return '<tr>'+html+'<td><button type="button" class="compact danger-btn" data-fs-remove="'+group+'" data-fs-index="'+index+'">Remove</button></td></tr>';
  }).join('');
@@ -1172,7 +1172,7 @@ function render(state){
  html+='<div class="fs-notice"><strong><span aria-hidden="true">🧪</span> Forecast sandbox — independent from your household budget</strong><p>This tab automatically picks up changes from Paychecks, Bills, Debt & Credit and Transactions when you return here. Any changes you make in Forecast are kept separate and never saved back to those tabs.</p></div>';
  html+='<div class="fs-toolbar"><button type="button" id="fsGenerate" class="primary">'+(mode===3?'Showing generated 3-month forecast':'Generate next 3 months')+'</button><button type="button" id="fsReset">Reset to latest budget</button><span class="hint">'+(mode===3?'Full next 3 calendar months':'Current and next month')+' · '+esc(labelLong(plan.from))+' – '+esc(labelLong(plan.to))+'</span></div>';
  if(notice)html+='<div class="fs-status" role="status">'+esc(notice)+'</div>';
- html+='<div class="fs-stats">'+[['Starting cash',plan.opening],['Projected income',plan.totalIncome],['Projected expenses',plan.totalOut],['Estimated ending cash',plan.ending]].map(([t,v])=>'<div class="fs-stat"><small>'+esc(t)+'</small><strong class="'+(v<0?'fs-danger':'')+'">'+fmtCash(v/100)+'</strong></div>').join('')+'</div>';
+ html+='<div class="fs-stats">'+[['Starting cash',plan.opening],['Net Cash In',plan.totalIncome],['Projected expenses',plan.totalOut],['Estimated ending cash',plan.ending]].map(([t,v])=>'<div class="fs-stat"><small>'+esc(t)+'</small><strong class="'+(v<0?'fs-danger':'')+'">'+fmtCash(v/100)+'</strong></div>').join('')+'</div>';
  html+='<details id="fsSpend" class="fs-details"'+(openNames.has('fsSpend')?' open':'')+'><summary>Christmas, gas and grocery planning</summary><div class="fs-inputs">';
  html+=field('Opening cash before forecast', 'fsCash','number',options.cash,'step="0.01"');
  html+=field('Weekly groceries reserved ($)', 'fsGrocery','number',options.grocery,'min="0" step="5"');
@@ -1197,7 +1197,7 @@ function render(state){
   }else if(status==='tight'){
    html+='<div class="fs-timing-alert fs-timing-alert-tight"><strong>Low cash cushion</strong><p>Lowest projected balance: '+fmtCash(w.low/100)+' on '+esc(labelDate(w.lowDate))+', below the '+fmtCash(options.cushion)+' cushion. Cash stays nonnegative under these assumptions.</p></div>';
   }
-  html+='<div class="fs-week-grid"><span><small>Starting</small><b>'+fmtCash(w.startCash/100)+'</b></span><span><small>Money in</small><b class="fs-income">+'+fmtCash(w.in/100)+'</b></span><span><small>Money out</small><b class="fs-expense">−'+fmtCash(w.out/100)+'</b></span><span><small>Week ending</small><b class="'+(w.endCash<0?'fs-danger':'fs-success')+'">'+fmtCash(w.endCash/100)+'</b></span></div>';
+  html+='<div class="fs-week-grid"><span><small>Starting</small><b>'+fmtCash(w.startCash/100)+'</b></span><span><small>Money in</small><b class="'+(w.in<0?'fs-danger':'fs-income')+'">'+(w.in<0?'−':'+')+fmtCash(Math.abs(w.in)/100)+'</b></span><span><small>Money out</small><b class="fs-expense">−'+fmtCash(w.out/100)+'</b></span><span><small>Week ending</small><b class="'+(w.endCash<0?'fs-danger':'fs-success')+'">'+fmtCash(w.endCash/100)+'</b></span></div>';
   html+='<details class="fs-week-events"><summary>Show '+w.events.length+' income and payment items · Low '+fmtCash(w.low/100)+'</summary>';
   for(const e of w.events)html+='<div class="fs-event"><time>'+esc(labelDate(e.date))+'</time><span>'+esc(e.name)+'</span><strong class="'+(e.amount<0?'fs-expense':'fs-income')+'">'+(e.amount<0?'−':'+')+fmtCash(Math.abs(e.amount)/100)+'</strong></div>';
   html+='</details></article>';
@@ -1232,10 +1232,10 @@ function bind(state,refresh){
   if(t.dataset.fsGroup){
    const obj=snapshot[t.dataset.fsGroup]?.[Number(t.dataset.fsIndex)];if(!obj)return;
    const key=t.dataset.fsField;let value=t.value;
-   if(t.dataset.fsGroup==='paychecks'&&key==='amount'&&(!Number.isFinite(Number(value))||Number(value)<0)){
-    notice='Cash In cannot be negative. The existing paycheck amount was kept unchanged.';rerender();return;
+   if(['amount','balance','minimum','apr','dueDay'].includes(key)){
+    const n=Number(value);
+    value=value===''?null:Number.isFinite(n)?(t.dataset.fsGroup==='paychecks'&&key==='amount'?n:Math.max(0,n)):0;
    }
-   if(['amount','balance','minimum','apr','dueDay'].includes(key)){const n=Number(value);value=value===''?null:Number.isFinite(n)?Math.max(0,n):0}
    obj[key]=value;dirty=true;notice='Forecast scenario updated. No saved household records changed.';rerender();return;
   }
   const binds={fsCash:'cash',fsGrocery:'grocery',fsGas:'gas',fsChristmas:'christmas',fsChristmasDate:'christmasDate',fsCushion:'cushion'};
@@ -1270,7 +1270,7 @@ const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n)||0);
 const num=n=>Math.round((Number(n)||0)*100)/100;
 // Paycheck input accepts everyday money formats like 1800, 1,800.50, or $1,800.50.
-function parsePayAmount(raw){const value=String(raw??'').trim();if(!/^\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value))return NaN;return Number(value.replace(/[$,\s]/g,''))}
+function parsePayAmount(raw){const value=String(raw??'').trim().replace(/\u2212/g,'-');if(!/^[+-]?\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value))return NaN;return Number(value.replace(/[$,\s]/g,''))}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pretty=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))return 'No date';const [y,m,day]=d.split('-').map(Number);return new Date(y,m-1,day).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
 const seed=()=>({opening:0,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[],bankInbox:[],bankReviewed:[]});
@@ -1385,7 +1385,7 @@ function dashboardRecorded(budget,now=today()){
 function dashboardCurrent(budget){
  const start=today(),end=addDays(start,29);
  const recorded=dashboardRecorded(budget,start);
- const income=(budget.paychecks||[]).filter(p=>validDate(p.date)&&p.date.slice(0,7)===start.slice(0,7)&&p.date<=start&&Number(p.amount)>0);
+ const income=(budget.paychecks||[]).filter(p=>validDate(p.date)&&p.date.slice(0,7)===start.slice(0,7)&&p.date<=start&&Number(p.amount)!==0);
  const upcoming=dashboardDueItems(budget,start,end);
  const total=items=>items.reduce((sum,item)=>sum+num(item.amount),0);
  return {start,end,recorded,income,upcoming,actualOut:total(recorded),paychecks:total(income),plannedOut:total(upcoming),pending:(budget.bankInbox||[]).length};
@@ -1440,7 +1440,7 @@ function rollingPlan(budget){
    for(const date of dates){
     const child=children.find(c=>c.parent===parent.id&&c.date===date),item=child||parent;
     if(item.paid&&date===item.date||parent.paid&&date===parent.date)continue;
-    const value=Math.max(0,rollCents(item.amount));
+    const value=kind==='income'?rollCents(item.amount):Math.max(0,rollCents(item.amount));
     addEvent(date,kind,String(item.name||item.member||parent.name||parent.member||'Entry'),kind==='income'?value:-value,child?.id||parent.id);
    }
   }
@@ -1450,7 +1450,7 @@ function rollingPlan(budget){
    if(parent&&skip(parent))continue;
    if(parent&&rollingOccurrences(parent,start,end).includes(child.date))continue;
    if(child.paid)continue;
-   const amount=Math.max(0,rollCents(child.amount));
+   const amount=kind==='income'?rollCents(child.amount):Math.max(0,rollCents(child.amount));
    addEvent(child.date,kind,String(child.name||child.member||'Adjusted item'),kind==='income'?amount:-amount,child.id);
   }
  };
@@ -1514,7 +1514,7 @@ function rollingPlan(budget){
   w.close=byDate.get(w.end);
   w.events=events.filter(e=>e.date>=w.start&&e.date<=w.end);
   const by=kind=>-w.events.filter(e=>e.kind===kind).reduce((sum,e)=>sum+Math.min(0,e.amount),0);
-  w.income=w.events.filter(e=>e.amount>0).reduce((sum,e)=>sum+e.amount,0);
+  w.income=w.events.filter(e=>e.kind==='income').reduce((sum,e)=>sum+e.amount,0);
   w.categories={bills:by('bill'),cards:by('minimum'),otherDebt:by('minimum-other')+by('extra'),groceries:by('grocery'),gas:by('gas'),christmas:0,other:by('reserve')+by('transaction')};
   w.out=Object.values(w.categories).reduce((sum,amount)=>sum+amount,0);
   const obs=days.filter(d=>d.date>=w.start&&d.date<=w.end);
@@ -1522,7 +1522,7 @@ function rollingPlan(budget){
   w.low=lowest.balance;w.lowDate=lowest.date;
   const firstNegative=obs.find(d=>d.balance<0);
   w.shortfallDate=w.low<0?(w.open<0?w.start:firstNegative?.date||w.start):null;
-  w.nextIncome=w.shortfallDate?events.find(e=>e.kind==='income'&&e.date>w.shortfallDate):null;
+  w.nextIncome=w.shortfallDate?events.find(e=>e.kind==='income'&&e.amount>0&&e.date>w.shortfallDate):null;
   w.mode=weeklyGrocery===0?'Not set':w.low<rollCents(rollUi.buffer)+weeklyGrocery*1.5?'Light':'Regular';
   w.suggested=Math.round(weeklyGrocery*(w.mode==='Light'?.6:1));
   if(w.open+w.income-w.out!==w.close)warnings.push('Weekly totals did not reconcile for '+w.start+'.');
@@ -1561,7 +1561,7 @@ function renderRestoredDashboard(budget){
   }else if(status==='tight'){
    html+='<div class="wk-cash-alert wk-cash-alert-tight"><strong>Low cash cushion</strong><p>Projected cash falls to '+rollMoney(w.low)+' on '+esc(label(w.lowDate))+', below your '+money(rollUi.buffer)+' cushion.</p></div>';
   }
-  html+='<div class="wk-figures"><div><small>Starting</small><b>'+rollMoney(w.open)+'</b></div><div class="wk-in"><small>Money in</small><b>+'+rollMoney(w.income)+'</b></div><div class="wk-out"><small>Money out</small><b>−'+rollMoney(w.out)+'</b></div><div class="wk-ending"><small>Ending cash</small><b>'+rollMoney(w.close)+'</b></div></div>';
+  html+='<div class="wk-figures"><div><small>Starting</small><b>'+rollMoney(w.open)+'</b></div><div class="wk-in"><small>Money in</small><b class="'+(w.income<0?'dec-red':'dec-green')+'">'+(w.income<0?'−':'+')+rollMoney(Math.abs(w.income))+'</b></div><div class="wk-out"><small>Money out</small><b>−'+rollMoney(w.out)+'</b></div><div class="wk-ending"><small>Ending cash</small><b>'+rollMoney(w.close)+'</b></div></div>';
   html+='<div class="wk-categories"><span>Bills <b>'+rollMoney(c.bills)+'</b></span><span>Credit cards <b>'+rollMoney(c.cards)+'</b></span><span>Other debts <b>'+rollMoney(c.otherDebt)+'</b></span><span>Groceries reserved <b>'+rollMoney(c.groceries)+'</b></span><span>Gas '+(f.gas?'<b>'+rollMoney(c.gas)+'</b>':'<span class="wk-tbd">TBD — not deducted</span>')+'</span><span>Other <b>'+rollMoney(c.other)+'</b></span></div>';
   html+='<div class="wk-bottom"><span>Net this week <b class="'+(net<0?'dec-red':'dec-green')+'">'+(net<0?'−':'+')+rollMoney(Math.abs(net))+'</b></span><span>Lowest cash <b class="'+(w.low<0?'dec-red':status==='tight'?'wk-yellow':'')+'">'+rollMoney(w.low)+'</b> <small>('+esc(label(w.lowDate))+')</small></span></div>';
   html+='<details class="wk-detail"><summary>See individual payments and paychecks ('+w.events.length+')</summary>';
@@ -1972,7 +1972,7 @@ function pay(entry,kind,checked){if(Boolean(entry.paid)===checked)return false;c
 function submit(e){const form=e.target.closest('form[data-kind]');if(!form)return;e.preventDefault();const kind=form.dataset.kind,v=Object.fromEntries(new FormData(form).entries()),amount=kind==='paycheck'||kind==='edit-paycheck'?parsePayAmount(v.amount):Number(v.amount);
  if(kind==='paycheck'||kind==='edit-paycheck'){
   if(!state.people.includes(v.member)){paycheckError(form,'Please choose a household member.');return}
-  if(!Number.isFinite(amount)||amount<=0){paycheckError(form,'Please enter a valid paycheck amount greater than $0, such as 1,800.00.');return}
+  if(!Number.isFinite(amount)||amount===0){paycheckError(form,'Enter a valid nonzero Cash In amount. Positive and negative amounts are both supported.');return}
   if(!validDate(v.date)){paycheckError(form,'Please select a valid pay date.');return}
   if(!frequencies.includes(v.frequency)){paycheckError(form,'Please choose a valid pay schedule.');return}
   if(kind==='edit-paycheck'){
@@ -2070,45 +2070,9 @@ if(button.dataset.editPaycheck!==undefined){editing={kind:'paycheck',id:button.d
 if(button.dataset.editBill!==undefined){editing={kind:'bill',id:button.dataset.editBill};render();document.querySelector('.edit-panel input[name="name"]')?.focus();return}
 if(button.dataset.editDebt!==undefined){editing={kind:'debt',id:button.dataset.editDebt};render();document.querySelector('.edit-panel input[name="name"]')?.focus();return}
 const removals=[['removePay','paychecks'],['removeBill','bills'],['removeDebt','debts'],['removeExtra','extras'],['removeTransaction','transactions']];for(const [attr,key] of removals){if(button.dataset[attr]===undefined)continue;const val=button.dataset[attr],entry=state[key].find(x=>x.id===val);if(!entry)return;if(key==='paychecks'&&state.extras.some(x=>x.pay===val)){message('Remove extra payments assigned to this paycheck first.',true);return}if(key==='debts'&&state.extras.some(x=>x.debt===val)){message('Remove scheduled extra payments on this debt first.',true);return}if(key==='bills'&&entry.paid||key==='debts'&&entry.paid||key==='extras'&&entry.paid){message('Unmark the payment before removing it.',true);return}if(key==='transactions'&&entry.source){message('Unmark the linked bill or debt payment instead of deleting its transaction.',true);return}state[key]=state[key].filter(x=>x.id!==val);if(key==='paychecks')for(const x of [...state.bills,...state.debts])if(x.assignment===val)x.assignment='';save();render();message('Entry removed.');return}if(button.dataset.removeMember!==undefined){const val=button.dataset.removeMember;if(state.people.length<=1||state.paychecks.some(p=>p.member===val)){message('Keep at least one member; remove their paychecks before deleting this member.',true);return}state.people=state.people.filter(p=>p!==val);save();render();message('Member removed.')}}
-// Do not allow negative Cash In entries, including in mobile keyboards and
-// Forecast-only paycheck editing. A negative income is never silently turned positive.
-function isCashInAmountInput(target){
- if(!target||target.tagName!=='INPUT')return false;
- const form=target.closest('form[data-kind]');
- if(form&&['paycheck','edit-paycheck'].includes(form.dataset.kind)&&target.name==='amount')return true;
- if(target.matches('[data-fs-group="paychecks"][data-fs-field="amount"]'))return true;
- if(target.closest('#fsAddForm')&&target.name==='amount')return true;
- return false;
-}
-function cashInNegativeError(target){
- target.setAttribute('aria-invalid','true');
- const form=target.closest('form[data-kind]');
- if(form){
-  const notice=form.querySelector('[data-form-error]');
-  if(notice){notice.textContent='Cash In cannot be negative. Enter a positive paycheck amount.';notice.hidden=false;}
- }
- message('Cash In cannot be negative. Enter a positive amount instead.',true);
-}
-$('#view').addEventListener('beforeinput',e=>{
- if(!isCashInAmountInput(e.target))return;
- if(/[-\u2212]/.test(e.data||'')){e.preventDefault();cashInNegativeError(e.target);}
-});
-$('#view').addEventListener('paste',e=>{
- if(!isCashInAmountInput(e.target))return;
- if(/[-\u2212]/.test(e.clipboardData?.getData('text')||'')){e.preventDefault();cashInNegativeError(e.target);}
-});
 $('#view').addEventListener('submit',submit);
 $('#view').addEventListener('input',e=>{
- if(isCashInAmountInput(e.target)){
-  if(/[-\u2212]/.test(e.target.value||'')){
-   e.target.value='';
-   cashInNegativeError(e.target);
-   return;
-  }
-  e.target.removeAttribute('aria-invalid');
- }
- const el=e.target.closest('form[data-kind="paycheck"],form[data-kind="edit-paycheck"]')?.querySelector('[data-form-error]');
- if(el)el.hidden=true;
+ const el=e.target.closest('form[data-kind="paycheck"],form[data-kind="edit-paycheck"]')?.querySelector('[data-form-error]');if(el)el.hidden=true;
 });
 $('#view').addEventListener('change',changed);$('#view').addEventListener('click',clicked);$('#tabs').addEventListener('click',clicked);$('#confirmation').addEventListener('click',clicked);
 $('#exportBackup').addEventListener('click',()=>{const blob=new Blob([JSON.stringify({version:12,data:state},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='household-budget-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500)});
