@@ -1306,8 +1306,8 @@ const num=n=>Math.round((Number(n)||0)*100)/100;
 function parsePayAmount(raw){const value=String(raw??'').trim().replace(/\u2212/g,'-');if(!/^[+-]?\$?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value))return NaN;return Number(value.replace(/[$,\s]/g,''))}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pretty=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))return 'No date';const [y,m,day]=d.split('-').map(Number);return new Date(y,m-1,day).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
-const seed=()=>({opening:0,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[],bankInbox:[],bankReviewed:[]});
-const normalize=o=>{const s=seed();if(!o||typeof o!=='object'||Array.isArray(o))return s;for(const k of ['people','paychecks','bills','debts','extras','transactions','bankInbox','bankReviewed'])if(Array.isArray(o[k]))s[k]=o[k].filter(item=>k==='people'?typeof item==='string'&&item.trim().length>0:!!item&&typeof item==='object'&&!Array.isArray(item));if(!s.people.length)s.people=['Member 1','Member 2'];if(Number.isFinite(Number(o.opening)))s.opening=num(o.opening);if(o.groceryWeekly!==undefined&&o.groceryWeekly!==null&&Number.isFinite(Number(o.groceryWeekly)))s.groceryWeekly=num(Math.max(0,Math.min(5000,Number(o.groceryWeekly))));return s};
+const seed=()=>({opening:0,dashboardOpening:null,groceryWeekly:100,people:['Member 1','Member 2'],paychecks:[],bills:[],debts:[],extras:[],transactions:[],bankInbox:[],bankReviewed:[]});
+const normalize=o=>{const s=seed();if(!o||typeof o!=='object'||Array.isArray(o))return s;for(const k of ['people','paychecks','bills','debts','extras','transactions','bankInbox','bankReviewed'])if(Array.isArray(o[k]))s[k]=o[k].filter(item=>k==='people'?typeof item==='string'&&item.trim().length>0:!!item&&typeof item==='object'&&!Array.isArray(item));if(!s.people.length)s.people=['Member 1','Member 2'];if(Number.isFinite(Number(o.opening)))s.opening=num(o.opening);if(o.dashboardOpening&&/^\d{4}-\d{2}-\d{2}$/.test(o.dashboardOpening.week)&&typeof o.dashboardOpening.amount==='number'&&Number.isFinite(o.dashboardOpening.amount))s.dashboardOpening={week:o.dashboardOpening.week,amount:num(o.dashboardOpening.amount)};if(o.groceryWeekly!==undefined&&o.groceryWeekly!==null&&Number.isFinite(Number(o.groceryWeekly)))s.groceryWeekly=num(Math.max(0,Math.min(5000,Number(o.groceryWeekly))));return s};
 let storageWorking=true,state=seed(),revision=0,householdId=null,householdRole=null,saveBlocked=false,savePending=0,saveQueue=Promise.resolve();
 let tab='Dashboard',editing=null,pendingAction=null,paycheckNotice=null,bankConfirmId=null,plaidConnections=[],plaidConfigured=null,plaidBusy=false,plaidNotice='';const tabs=['Dashboard','Forecast','Paychecks','Bills','Debt & Credit','Debt Payoff','Transactions','Bank Review','Settings'];
 const $=s=>document.querySelector(s);
@@ -1426,7 +1426,7 @@ function dashboardCurrent(budget){
 
 /* Original Dashboard visual layout, now driven by a rolling six-week period.
    This is a read-only projection; historical records remain on their tabs. */
-const rollUi={buffer:500,gasWeekly:0,opening:null,other:0,otherDate:'',controlsOpen:false};
+const rollUi={buffer:500,gasWeekly:0,other:0,otherDate:'',controlsOpen:false};
 const rollCents=n=>Math.round((Number(n)||0)*100);
 const rollMoney=n=>money(n/100);
 const rollShortDate=d=>new Date(Date.parse(d+'T00:00:00Z')).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
@@ -1437,8 +1437,9 @@ const rollWeekStart=d=>{
 function rollingOccurrences(entry,from,to){
  return validDate(entry.date)?window.ForecastStudio.dates(entry,from,to):[];
 }
+function rollingManualOpening(budget,start){return budget.dashboardOpening?.week===start?budget.dashboardOpening.amount:null;}
 function rollingEstimatedOpening(budget,start){
- if(rollUi.opening!==null)return rollCents(rollUi.opening);
+ const manual=rollingManualOpening(budget,start);if(manual!==null)return rollCents(manual);
  const startDates=[...(budget.paychecks||[]),...(budget.transactions||[])].map(x=>x.date).filter(validDate);
  const first=startDates.length?startDates.sort()[0]:start,previous=addDays(start,-1);
  let result=rollCents(budget.opening);
@@ -1560,7 +1561,7 @@ function rollingPlan(budget){
   w.suggested=Math.round(weeklyGrocery*(w.mode==='Light'?.6:1));
   if(w.open+w.income-w.out!==w.close)warnings.push('Weekly totals did not reconcile for '+w.start+'.');
  }
- return {start,end,weeks,warnings,events,opening:starting,estimated:rollUi.opening===null,weeklyGrocery,gas};
+ return {start,end,weeks,warnings,events,opening:starting,estimated:rollingManualOpening(budget,start)===null,weeklyGrocery,gas};
 }
 function renderRestoredDashboard(budget){
  const f=rollingPlan(budget),first=f.weeks[0],last=f.weeks[f.weeks.length-1];
@@ -1569,10 +1570,10 @@ function renderRestoredDashboard(budget){
  html+='<div class="dec-stats">'+cell('Starting cash · estimate',f.opening,f.opening<0?'dec-red':'')+cell('End of this week',first.close,first.close<0?'dec-red':'dec-green')+cell('Six-week projected cash',last.close,last.close<0?'dec-red':'dec-green')+cell('Weekly groceries',f.weeklyGrocery)+'</div>';
  html+='<div class="wk-warning"><strong>Cash-flow estimates — not a verified bank balance</strong><p>'+(f.estimated?'Starting cash is estimated from your saved opening amount, recorded paychecks, and transactions before the first displayed week.':'Starting cash uses the amount you entered in the planning controls.')+' Older dated activity is hidden from the cards. Unrecorded spending, late or undated bills, and bank activity awaiting approval can change the outcome.</p></div>';
  html+='<details id="rollPlanDetails" class="wk-plan-details"'+(rollUi.controlsOpen?' open':'')+'><summary><strong>Cash, gas & groceries — edit estimates</strong><span>Adjust your weekly cash-flow plan</span></summary>';
- html+='<div class="dec-inputs"><label class="field">Cash available at start of '+esc(label(f.start))+' ($)<input id="rollOpening" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Starting cash, positive or negative" value="'+(rollUi.opening===null?(f.opening/100).toFixed(2):Number(rollUi.opening).toFixed(2))+'"></label><label class="field">Weekly groceries ($) · saved in your budget<input id="rollGroceries" type="number" min="0" max="5000" step="5" value="'+(f.weeklyGrocery/100)+'"></label>';
+ html+='<div class="dec-inputs"><label class="field">Cash available at start of '+esc(label(f.start))+' ($)<input id="rollOpening" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Starting cash, positive or negative" value="'+(f.opening/100).toFixed(2)+'"></label><label class="field">Weekly groceries ($) · saved in your budget<input id="rollGroceries" type="number" min="0" max="5000" step="5" value="'+(f.weeklyGrocery/100)+'"></label>';
  html+='<label class="field">Weekly gas ($) · estimate<input id="rollGas" type="number" min="0" step="5" value="'+rollUi.gasWeekly+'"></label><label class="field">Minimum cash cushion ($)<input id="rollBuffer" type="number" min="0" step="50" value="'+rollUi.buffer+'"></label>';
  html+='<label class="field">Other upcoming spending ($)<input id="rollOther" type="number" min="0" step="5" value="'+rollUi.other+'"></label><label class="field">Other spending date<input id="rollOtherDate" type="date" min="'+f.start+'" max="'+f.end+'" value="'+esc(rollUi.otherDate||today())+'"></label></div>';
- html+='<div class="roll-actions"><button type="button" id="rollResetOpening" class="compact">Use estimated starting cash</button></div><p class="hint">These are planning estimates only. Gas and other spending are excluded until entered. Weekly groceries save to your household budget; other inputs do not modify bills or transactions.</p></details>';
+ html+='<div class="roll-actions"><button type="button" id="rollResetOpening" class="compact">Use estimated starting cash</button></div><p class="hint">These are planning estimates only. Gas and other spending are excluded until entered. Starting cash is saved for this week only. Weekly groceries save to your household budget; other inputs do not modify bills or transactions.</p></details>';
  html+='<section class="wk-section"><div class="wk-head"><div><h3>Week-by-week money in & money out</h3><p class="hint">Each week carries its ending cash into the next, with your original color-coded warnings and payment details.</p></div><button type="button" id="rollChangePlan" class="compact">Edit spending estimates</button></div>';
  const riskWeeks=f.weeks.filter(w=>w.low<0);
  if(riskWeeks.length){
@@ -1617,10 +1618,11 @@ function bindRestoredDashboard(){
  for(const id of ['rollOpening','rollGroceries','rollGas','rollBuffer','rollOther','rollOtherDate']){
   get(id)?.addEventListener('change',()=>{
    const amount=field=>Math.max(0,Number(get(field).value)||0);
+   let changed=false;
    if(id==='rollOpening'){
     const raw=get('rollOpening').value.trim().replace(/\u2212/g,'-').replace(/,/g,'');
-    if(raw==='')rollUi.opening=null;
-    else if(/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)&&Number.isFinite(Number(raw)))rollUi.opening=Number(raw);
+    if(raw===''){state.dashboardOpening=null;changed=true;}
+    else if(/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)&&Number.isFinite(Number(raw))){state.dashboardOpening={week:rollWeekStart(today()),amount:num(Number(raw))};changed=true;}
     else{get('rollOpening').setCustomValidity('Enter a valid cash amount, such as -125.50 or 250.00.');get('rollOpening').reportValidity();return;}
    }
    rollUi.gasWeekly=Math.min(10000,amount('rollGas'));
@@ -1629,11 +1631,11 @@ function bindRestoredDashboard(){
    rollUi.otherDate=get('rollOtherDate').value;
    rollUi.controlsOpen=true;
    const groceries=Math.min(5000,amount('rollGroceries'));
-   if(num(state.groceryWeekly)!==num(groceries)){state.groceryWeekly=num(groceries);save();}
+   if(num(state.groceryWeekly)!==num(groceries)){state.groceryWeekly=num(groceries);changed=true;}if(changed)save();
    const markup=renderRestoredDashboard(state);root.outerHTML=markup;bindRestoredDashboard();
   });
  }
- get('rollResetOpening')?.addEventListener('click',()=>{rollUi.opening=null;rollUi.controlsOpen=true;root.outerHTML=renderRestoredDashboard(state);bindRestoredDashboard();});
+ get('rollResetOpening')?.addEventListener('click',()=>{state.dashboardOpening=null;save();rollUi.controlsOpen=true;root.outerHTML=renderRestoredDashboard(state);bindRestoredDashboard();});
 }
 function spendingRows(budget,view){
  if(view==='recorded'){
