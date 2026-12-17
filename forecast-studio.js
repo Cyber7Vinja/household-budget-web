@@ -253,7 +253,11 @@ function rowEditors(items,group,columns){
     const opts=col.values.map(v=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(v)+'</option>').join('');
     return '<td><select data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'">'+opts+'</select></td>';
    }
-   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?(group==='paychecks'&&col.key==='amount'?'step="0.01"':'min="0" step="0.01"'):'')+' aria-label="'+esc(col.title)+'"></td>';
+   if(group==='paychecks'&&col.key==='amount'){
+    const negative=Number(value)<0;
+    return '<td><div class="fs-signed-amount"><input type="text" inputmode="text" data-fs-group="paychecks" data-fs-index="'+index+'" data-fs-field="amount" value="'+esc(value)+'" aria-label="Signed paycheck Cash In amount"><button type="button" class="compact fs-sign-toggle" data-fs-sign="'+index+'" aria-label="'+(negative?'Make Cash In positive':'Make Cash In negative')+'">'+(negative?'Make +':'Make −')+'</button></div></td>';
+   }
+   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?'min="0" step="0.01"':'')+' aria-label="'+esc(col.title)+'"></td>';
   }).join('');
   return '<tr>'+html+'<td><button type="button" class="compact danger-btn" data-fs-remove="'+group+'" data-fs-index="'+index+'">Remove</button></td></tr>';
  }).join('');
@@ -327,7 +331,7 @@ function bind(state,refresh){
    const obj=snapshot[t.dataset.fsGroup]?.[Number(t.dataset.fsIndex)];if(!obj)return;
    const key=t.dataset.fsField;let value=t.value;
    if(['amount','balance','minimum','apr','dueDay'].includes(key)){
-    const n=Number(value);
+    const n=Number(t.dataset.fsGroup==='paychecks'&&key==='amount'?String(value).trim().replace(/[$,\s]/g,'').replace(/\u2212/g,'-'):value);
     value=value===''?null:Number.isFinite(n)?(t.dataset.fsGroup==='paychecks'&&key==='amount'?n:Math.max(0,n)):0;
    }
    obj[key]=value;dirty=true;notice='Forecast scenario updated. No saved household records changed.';rerender();return;
@@ -338,6 +342,17 @@ function bind(state,refresh){
  });
  root.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.fsSign!==undefined){
+   const index=Number(t.dataset.fsSign),paycheck=snapshot.paychecks[index];
+   if(!paycheck)return;
+   const visible=root.querySelector('[data-fs-group="paychecks"][data-fs-field="amount"][data-fs-index="'+index+'"]');
+   const value=Number(String(visible?.value??paycheck.amount).replace(/[$,\s\u2212]/g,c=>c==='\u2212'?'-':''));
+   const prior=Number.isFinite(value)?value:Number(paycheck.amount)||0;
+   const flipped=prior===0?-0.01:-prior;
+   paycheck.amount=Math.round(flipped*100)/100;
+   dirty=true;notice='Cash In sign changed for this forecast only. Your saved Paychecks tab was not modified.';
+   rerender();return;
+  }
   if(t.id==='fsGenerate'){generateThreeMonths();rerender();return;}
   if(t.id==='fsReset'){reset(state);rerender();return;}
   if(t.dataset.fsRemove){
