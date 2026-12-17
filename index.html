@@ -1170,8 +1170,6 @@ function rowEditors(items,group,columns){
     const negative=Number(value)<0;
     return '<td><div class="fs-signed-amount"><input type="text" inputmode="text" data-fs-group="paychecks" data-fs-index="'+index+'" data-fs-field="amount" value="'+esc(value)+'" aria-label="Signed paycheck Cash In amount"><button type="button" class="compact fs-sign-toggle" data-fs-sign="'+index+'" aria-label="'+(negative?'Make Cash In positive':'Make Cash In negative')+'">'+(negative?'Make +':'Make −')+'</button></div></td>';
    }
-   const signedIncome=group==='paychecks'&&col.key==='amount';
-   if(signedIncome)return '<td><div class="fs-signed-entry"><input type="text" inputmode="text" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" aria-label="Cash In amount, negative allowed"><button type="button" class="compact fs-flip-sign" data-fs-flip="paycheck" data-fs-index="'+index+'" aria-label="Switch Cash In amount between positive and negative" title="Switch sign">±</button></div></td>';
    return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?'min="0" step="0.01"':'')+' aria-label="'+esc(col.title)+'"></td>';
   }).join('');
   return '<tr>'+html+'<td><button type="button" class="compact danger-btn" data-fs-remove="'+group+'" data-fs-index="'+index+'">Remove</button></td></tr>';
@@ -1267,13 +1265,6 @@ function bind(state,refresh){
    paycheck.amount=Math.round(flipped*100)/100;
    dirty=true;notice='Cash In sign changed for this forecast only. Your saved Paychecks tab was not modified.';
    rerender();return;
-  }
-  if(t.dataset.fsFlip==='paycheck'){
-   const p=snapshot.paychecks[Number(t.dataset.fsIndex)];
-   if(!p)return;
-   const amount=Number(p.amount);
-   if(!Number.isFinite(amount)){notice='Enter a valid amount before switching its sign.';rerender();return;}
-   p.amount=-amount;dirty=true;notice='Cash In sign switched. Forecast-only change; the saved paycheck was not edited.';rerender();return;
   }
   if(t.id==='fsFlipAddSign'){
    const input=root.querySelector('#fsAddForm input[name="amount"]');if(!input)return;
