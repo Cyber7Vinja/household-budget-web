@@ -326,6 +326,9 @@ function bind(state,refresh){
   if(t.dataset.fsGroup){
    const obj=snapshot[t.dataset.fsGroup]?.[Number(t.dataset.fsIndex)];if(!obj)return;
    const key=t.dataset.fsField;let value=t.value;
+   if(t.dataset.fsGroup==='paychecks'&&key==='amount'&&(!Number.isFinite(Number(value))||Number(value)<0)){
+    notice='Cash In cannot be negative. The existing paycheck amount was kept unchanged.';rerender();return;
+   }
    if(['amount','balance','minimum','apr','dueDay'].includes(key)){const n=Number(value);value=value===''?null:Number.isFinite(n)?Math.max(0,n):0}
    obj[key]=value;dirty=true;notice='Forecast scenario updated. No saved household records changed.';rerender();return;
   }
