@@ -132,7 +132,7 @@ function recurring(entries,category,from,to,alerts){
   for(const date of occurrences(item,from,to)){
    const alternate=children.find(c=>c.parent===item.id&&c.date===date),entry=alternate||item;
    if((item.paid||entry.paid)&&date===item.date)continue;
-   const value=nonneg(entry.amount);if(value)rows.push({date,category,name:String(entry.name||entry.member||name),amount:category==='income'?value:-value});
+   const value=category==='income'?cents(entry.amount):nonneg(entry.amount);if(value)rows.push({date,category,name:String(entry.name||entry.member||name),amount:category==='income'?value:-value});
   }
  }
  for(const entry of children){
@@ -142,7 +142,7 @@ function recurring(entries,category,from,to,alerts){
   if(parent&&skip(parent))continue;
   if(parent&&occurrences(parent,from,to).includes(entry.date))continue;
   if(entry.paid)continue;
-  const value=nonneg(entry.amount);if(value)rows.push({date:entry.date,category,name:String(entry.name||entry.member||'Adjusted entry'),amount:category==='income'?value:-value});
+  const value=category==='income'?cents(entry.amount):nonneg(entry.amount);if(value)rows.push({date:entry.date,category,name:String(entry.name||entry.member||'Adjusted entry'),amount:category==='income'?value:-value});
  }
  return rows;
 }
@@ -225,14 +225,14 @@ function model(){
   w.startCash=w.from===from?cents(options.cash):byDate.get(addDays(w.from,-1));
   w.endCash=byDate.get(w.to);
   w.events=details.filter(e=>e.date>=w.from&&e.date<=w.to);
-  w.in=w.events.filter(e=>e.amount>0).reduce((s,e)=>s+e.amount,0);
-  w.out=-w.events.filter(e=>e.amount<0).reduce((s,e)=>s+e.amount,0);
+  w.in=w.events.filter(e=>e.category==='income').reduce((s,e)=>s+e.amount,0);
+  w.out=-w.events.filter(e=>e.category!=='income'&&e.amount<0).reduce((s,e)=>s+e.amount,0);
   const observations=days.filter(d=>d.date>=w.from&&d.date<=w.to);
   w.low=Math.min(w.startCash,...observations.map(d=>d.balance));
   w.lowDate=observations.reduce((best,d)=>d.balance<best.balance?d:best,{date:w.from,balance:w.startCash}).date;
   const firstNegative=observations.find(d=>d.balance<0);
   w.shortfallDate=w.low<0?(w.startCash<0?w.from:firstNegative?.date||w.from):null;
-  const nextIncome=w.shortfallDate?details.find(e=>e.amount>0&&e.date>w.shortfallDate):null;
+  const nextIncome=w.shortfallDate?details.find(e=>e.category==='income'&&e.amount>0&&e.date>w.shortfallDate):null;
   w.nextIncome=nextIncome?{date:nextIncome.date,amount:nextIncome.amount}:null;
   if(w.startCash+w.in-w.out!==w.endCash)throw Error('Forecast week does not reconcile.');
  }
@@ -240,7 +240,7 @@ function model(){
  if(!christmas)warn.push('Christmas is TBD and has not been deducted.');
  if(!grocery)warn.push('No grocery allowance entered.');
  warn.push('House is excluded from forecasting. Starting cash should be the available amount before the first forecast date.');
- return {from,to,weeks,days,rows,alerts:[...new Set(warn)],ending:balance,opening:cents(options.cash),totalIncome:rows.filter(r=>r.amount>0).reduce((s,r)=>s+r.amount,0),totalOut:-rows.filter(r=>r.amount<0).reduce((s,r)=>s+r.amount,0)};
+ return {from,to,weeks,days,rows,alerts:[...new Set(warn)],ending:balance,opening:cents(options.cash),totalIncome:rows.filter(r=>r.category==='income').reduce((s,r)=>s+r.amount,0),totalOut:-rows.filter(r=>r.category!=='income'&&r.amount<0).reduce((s,r)=>s+r.amount,0)};
 }
 const field=(label,id,type,value,other='')=>'<label class="fs-field">'+esc(label)+'<input id="'+id+'" type="'+type+'" value="'+esc(value)+'" '+other+'></label>';
 const fmtInput=v=>v===null||v===undefined?'':v;
@@ -253,7 +253,7 @@ function rowEditors(items,group,columns){
     const opts=col.values.map(v=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(v)+'</option>').join('');
     return '<td><select data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'">'+opts+'</select></td>';
    }
-   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?'min="0" step="0.01"':'')+' aria-label="'+esc(col.title)+'"></td>';
+   return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?(group==='paychecks'&&col.key==='amount'?'step="0.01"':'min="0" step="0.01"'):'')+' aria-label="'+esc(col.title)+'"></td>';
   }).join('');
   return '<tr>'+html+'<td><button type="button" class="compact danger-btn" data-fs-remove="'+group+'" data-fs-index="'+index+'">Remove</button></td></tr>';
  }).join('');
@@ -266,7 +266,7 @@ function render(state){
  html+='<div class="fs-notice"><strong><span aria-hidden="true">🧪</span> Forecast sandbox — independent from your household budget</strong><p>This tab automatically picks up changes from Paychecks, Bills, Debt & Credit and Transactions when you return here. Any changes you make in Forecast are kept separate and never saved back to those tabs.</p></div>';
  html+='<div class="fs-toolbar"><button type="button" id="fsGenerate" class="primary">'+(mode===3?'Showing generated 3-month forecast':'Generate next 3 months')+'</button><button type="button" id="fsReset">Reset to latest budget</button><span class="hint">'+(mode===3?'Full next 3 calendar months':'Current and next month')+' · '+esc(labelLong(plan.from))+' – '+esc(labelLong(plan.to))+'</span></div>';
  if(notice)html+='<div class="fs-status" role="status">'+esc(notice)+'</div>';
- html+='<div class="fs-stats">'+[['Starting cash',plan.opening],['Projected income',plan.totalIncome],['Projected expenses',plan.totalOut],['Estimated ending cash',plan.ending]].map(([t,v])=>'<div class="fs-stat"><small>'+esc(t)+'</small><strong class="'+(v<0?'fs-danger':'')+'">'+fmtCash(v/100)+'</strong></div>').join('')+'</div>';
+ html+='<div class="fs-stats">'+[['Starting cash',plan.opening],['Net Cash In',plan.totalIncome],['Projected expenses',plan.totalOut],['Estimated ending cash',plan.ending]].map(([t,v])=>'<div class="fs-stat"><small>'+esc(t)+'</small><strong class="'+(v<0?'fs-danger':'')+'">'+fmtCash(v/100)+'</strong></div>').join('')+'</div>';
  html+='<details id="fsSpend" class="fs-details"'+(openNames.has('fsSpend')?' open':'')+'><summary>Christmas, gas and grocery planning</summary><div class="fs-inputs">';
  html+=field('Opening cash before forecast', 'fsCash','number',options.cash,'step="0.01"');
  html+=field('Weekly groceries reserved ($)', 'fsGrocery','number',options.grocery,'min="0" step="5"');
@@ -291,7 +291,7 @@ function render(state){
   }else if(status==='tight'){
    html+='<div class="fs-timing-alert fs-timing-alert-tight"><strong>Low cash cushion</strong><p>Lowest projected balance: '+fmtCash(w.low/100)+' on '+esc(labelDate(w.lowDate))+', below the '+fmtCash(options.cushion)+' cushion. Cash stays nonnegative under these assumptions.</p></div>';
   }
-  html+='<div class="fs-week-grid"><span><small>Starting</small><b>'+fmtCash(w.startCash/100)+'</b></span><span><small>Money in</small><b class="fs-income">+'+fmtCash(w.in/100)+'</b></span><span><small>Money out</small><b class="fs-expense">−'+fmtCash(w.out/100)+'</b></span><span><small>Week ending</small><b class="'+(w.endCash<0?'fs-danger':'fs-success')+'">'+fmtCash(w.endCash/100)+'</b></span></div>';
+  html+='<div class="fs-week-grid"><span><small>Starting</small><b>'+fmtCash(w.startCash/100)+'</b></span><span><small>Money in</small><b class="'+(w.in<0?'fs-danger':'fs-income')+'">'+(w.in<0?'−':'+')+fmtCash(Math.abs(w.in)/100)+'</b></span><span><small>Money out</small><b class="fs-expense">−'+fmtCash(w.out/100)+'</b></span><span><small>Week ending</small><b class="'+(w.endCash<0?'fs-danger':'fs-success')+'">'+fmtCash(w.endCash/100)+'</b></span></div>';
   html+='<details class="fs-week-events"><summary>Show '+w.events.length+' income and payment items · Low '+fmtCash(w.low/100)+'</summary>';
   for(const e of w.events)html+='<div class="fs-event"><time>'+esc(labelDate(e.date))+'</time><span>'+esc(e.name)+'</span><strong class="'+(e.amount<0?'fs-expense':'fs-income')+'">'+(e.amount<0?'−':'+')+fmtCash(Math.abs(e.amount)/100)+'</strong></div>';
   html+='</details></article>';
@@ -326,10 +326,10 @@ function bind(state,refresh){
   if(t.dataset.fsGroup){
    const obj=snapshot[t.dataset.fsGroup]?.[Number(t.dataset.fsIndex)];if(!obj)return;
    const key=t.dataset.fsField;let value=t.value;
-   if(t.dataset.fsGroup==='paychecks'&&key==='amount'&&(!Number.isFinite(Number(value))||Number(value)<0)){
-    notice='Cash In cannot be negative. The existing paycheck amount was kept unchanged.';rerender();return;
+   if(['amount','balance','minimum','apr','dueDay'].includes(key)){
+    const n=Number(value);
+    value=value===''?null:Number.isFinite(n)?(t.dataset.fsGroup==='paychecks'&&key==='amount'?n:Math.max(0,n)):0;
    }
-   if(['amount','balance','minimum','apr','dueDay'].includes(key)){const n=Number(value);value=value===''?null:Number.isFinite(n)?Math.max(0,n):0}
    obj[key]=value;dirty=true;notice='Forecast scenario updated. No saved household records changed.';rerender();return;
   }
   const binds={fsCash:'cash',fsGrocery:'grocery',fsGas:'gas',fsChristmas:'christmas',fsChristmasDate:'christmasDate',fsCushion:'cushion'};
