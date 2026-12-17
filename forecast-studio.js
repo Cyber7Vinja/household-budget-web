@@ -181,7 +181,7 @@ function model(){
  }
  for(const t of snapshot.whatIf){
   if(!valid(t.date)||t.date<from||t.date>to)continue;
-  rows.push({date:t.date,category:t.kind,name:t.name,amount:(t.kind==='income'?1:-1)*nonneg(t.amount)});
+  rows.push({date:t.date,category:t.kind,name:t.name,amount:t.kind==='income'?cents(t.amount):-nonneg(t.amount)});
  }
  const christmas=nonneg(options.christmas),gas=nonneg(options.gas);
  if(christmas&&valid(options.christmasDate)&&options.christmasDate>=from&&options.christmasDate<=to)
@@ -257,6 +257,8 @@ function rowEditors(items,group,columns){
     const negative=Number(value)<0;
     return '<td><div class="fs-signed-amount"><input type="text" inputmode="text" data-fs-group="paychecks" data-fs-index="'+index+'" data-fs-field="amount" value="'+esc(value)+'" aria-label="Signed paycheck Cash In amount"><button type="button" class="compact fs-sign-toggle" data-fs-sign="'+index+'" aria-label="'+(negative?'Make Cash In positive':'Make Cash In negative')+'">'+(negative?'Make +':'Make −')+'</button></div></td>';
    }
+   const signedIncome=group==='paychecks'&&col.key==='amount';
+   if(signedIncome)return '<td><div class="fs-signed-entry"><input type="text" inputmode="text" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" aria-label="Cash In amount, negative allowed"><button type="button" class="compact fs-flip-sign" data-fs-flip="paycheck" data-fs-index="'+index+'" aria-label="Switch Cash In amount between positive and negative" title="Switch sign">±</button></div></td>';
    return '<td><input type="'+(col.type||'text')+'" data-fs-group="'+group+'" data-fs-index="'+index+'" data-fs-field="'+col.key+'" value="'+esc(value)+'" '+(col.type==='number'?'min="0" step="0.01"':'')+' aria-label="'+esc(col.title)+'"></td>';
   }).join('');
   return '<tr>'+html+'<td><button type="button" class="compact danger-btn" data-fs-remove="'+group+'" data-fs-index="'+index+'">Remove</button></td></tr>';
@@ -310,7 +312,7 @@ function render(state){
  html+='<h3>Recorded transactions ('+snapshot.transactions.length+')</h3>'+rowEditors(snapshot.transactions,'transactions',[{key:'name',title:'Description'},{key:'amount',title:'Amount ($)',type:'number'},{key:'date',title:'Date',type:'date'},{key:'kind',title:'Type',type:'select',values:['expense','debt','income']}]);
  html+='<h3>Extra debt payments ('+snapshot.extras.length+')</h3>'+rowEditors(snapshot.extras,'extras',[{key:'amount',title:'Amount ($)',type:'number'},{key:'date',title:'Date',type:'date'}]);
  html+='</details>';
- html+='<details id="fsAdd" class="fs-details"'+(openNames.has('fsAdd')?' open':'')+'><summary>Add or remove one-time forecast-only income or spending</summary><form id="fsAddForm" class="fs-add"><label>What kind?<select name="kind"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Description<input name="name" type="text" maxlength="80" required placeholder="e.g. holiday trip"></label><label>Amount ($)<input name="amount" type="number" min="0.01" step="0.01" required></label><label>Date<input name="date" type="date" value="'+esc(starting)+'" required></label><button type="submit" class="primary">Add to forecast only</button></form>';
+ html+='<details id="fsAdd" class="fs-details"'+(openNames.has('fsAdd')?' open':'')+'><summary>Add or remove one-time forecast-only income or spending</summary><form id="fsAddForm" class="fs-add"><label>What kind?<select name="kind"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Description<input name="name" type="text" maxlength="80" required placeholder="e.g. holiday trip"></label><label>Amount ($) · Cash In can be negative<span class="fs-signed-entry"><input name="amount" type="text" inputmode="text" autocomplete="off" placeholder="-150.00" required><button type="button" class="compact fs-flip-sign" id="fsFlipAddSign" aria-label="Switch amount between positive and negative" title="Switch sign">±</button></span></label><label>Date<input name="date" type="date" value="'+esc(starting)+'" required></label><button type="submit" class="primary">Add to forecast only</button></form>';
  for(const [i,e] of snapshot.whatIf.entries())html+='<div class="fs-event"><time>'+esc(labelDate(e.date))+'</time><span>'+esc(e.name)+'</span><strong>'+fmtCash(e.amount)+'</strong><button type="button" class="compact danger-btn" data-fs-remove="whatIf" data-fs-index="'+i+'">Remove</button></div>';
  html+='</details>';
  if(plan.alerts.length)html+='<details id="fsWarnings" class="fs-details"'+(openNames.has('fsWarnings')?' open':'')+'><summary>Forecast limitations ('+plan.alerts.length+')</summary><ul>'+plan.alerts.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></details>';
@@ -353,6 +355,19 @@ function bind(state,refresh){
    dirty=true;notice='Cash In sign changed for this forecast only. Your saved Paychecks tab was not modified.';
    rerender();return;
   }
+  if(t.dataset.fsFlip==='paycheck'){
+   const p=snapshot.paychecks[Number(t.dataset.fsIndex)];
+   if(!p)return;
+   const amount=Number(p.amount);
+   if(!Number.isFinite(amount)){notice='Enter a valid amount before switching its sign.';rerender();return;}
+   p.amount=-amount;dirty=true;notice='Cash In sign switched. Forecast-only change; the saved paycheck was not edited.';rerender();return;
+  }
+  if(t.id==='fsFlipAddSign'){
+   const input=root.querySelector('#fsAddForm input[name="amount"]');if(!input)return;
+   const raw=input.value.trim();
+   input.value=raw?(raw.startsWith('-')||raw.startsWith('−')?raw.slice(1):'-'+raw):'-';
+   input.focus();return;
+  }
   if(t.id==='fsGenerate'){generateThreeMonths();rerender();return;}
   if(t.id==='fsReset'){reset(state);rerender();return;}
   if(t.dataset.fsRemove){
@@ -364,8 +379,11 @@ function bind(state,refresh){
   if(e.target.id!=='fsAddForm')return;
   e.preventDefault();
   const v=Object.fromEntries(new FormData(e.target).entries());
-  if(!valid(v.date)||!(Number(v.amount)>0)||!String(v.name||'').trim())return;
-  snapshot.whatIf.push({kind:v.kind==='income'?'income':'expense',name:String(v.name).trim().slice(0,80),amount:Number(v.amount),date:v.date});
+  const kind=v.kind==='income'?'income':'expense',amount=Number(String(v.amount||'').trim().replace(/\u2212/g,'-'));
+  if(!valid(v.date)||!Number.isFinite(amount)||amount===0||(kind==='expense'&&amount<0)||!String(v.name||'').trim()){
+   notice='Enter a valid date, description and nonzero amount. Negative amounts are accepted for Cash In.';rerender();return;
+  }
+  snapshot.whatIf.push({kind,name:String(v.name).trim().slice(0,80),amount,date:v.date});
   dirty=true;notice='Added only to this forecast scenario.';rerender();
  });
 }
